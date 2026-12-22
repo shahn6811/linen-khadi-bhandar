@@ -1,0 +1,15 @@
+node_modules/
+*.sqlite*
+*.db
+*.env
+.env*
+!.env.example
+*.log
+.phone-access.json
+backups/
+frontend/dist/
+frontend/.dev/
+*.partial
+*.key
+*.secret
+*.pem

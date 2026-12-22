@@ -1,0 +1,296 @@
+import { pickup, refundRequest } from "./automation.mjs";
+import { readiness } from "../readiness.mjs";
+import { operations, change } from "./operations.mjs";
+import { randomUUID } from "node:crypto";
+import { db, transaction } from "../db.mjs";
+import { requireValue as need } from "../validation.mjs";
+import { credentials, create, revoke } from "./members.mjs";
+import { products } from "./catalog.mjs";
+import { updateOrder } from "./orders.mjs";
+import { record } from "./access.mjs";
+const day = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+function date(s) {
+  need(
+    typeof s === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+      Number.isFinite(Date.parse(s)) &&
+      new Date(s).toISOString().slice(0, 10) === s,
+    "Check the date.",
+  );
+  return s;
+}
+const amount = (n, min = 0) =>
+  Number.isSafeInteger(n) && n >= min && n <= 10000000;
+export function discount(code, subtotal) {
+  need(
+    typeof code === "string" &&
+      /^[A-Z0-9_-]{3,24}$/.test(code) &&
+      Number.isFinite(subtotal) &&
+      subtotal > 0,
+    "Enter a coupon and check your bag.",
+  );
+  const p = db.prepare("SELECT * FROM promotions WHERE code=?").get(code);
+  need(
+    p &&
+      p.expires >= day() &&
+      (db.prepare("SELECT starts FROM schedules WHERE code=?").get(code)
+        ?.starts || "") <= day(),
+    "Coupon invalid or expired.",
+  );
+  need(subtotal >= p.minimum, "Minimum spend ₹" + p.minimum);
+  const saving = Math.floor(subtotal * p.percent) / 100;
+  need(saving > 0 && subtotal - saving >= 1, "Order amount too small.");
+  return saving;
+}
+function bulk(rows, stockOnly) {
+  need(
+    Array.isArray(rows) &&
+      rows.length &&
+      rows.length <= 100 &&
+      new Set(rows.map((r) => r.id)).size === rows.length,
+    "Choose up to 100 distinct products.",
+  );
+  transaction(() => {
+    const catalog = new Map(products().map((p) => [p.id, p]));
+    for (const row of rows) {
+      const p = catalog.get(row.id);
+      need(
+        p &&
+          p.version === row.version &&
+          Object.entries(p.stock).every(([k, n]) => row.original?.[k] === n),
+        "Stock or price changed. Refresh before saving.",
+      );
+      need(row.stock && typeof row.stock === "object", "Check quantities.");
+      for (const [variant, n] of Object.entries(row.stock)) {
+        need(
+          Object.hasOwn(p.stock, variant) &&
+            typeof n === "number" &&
+            Number.isInteger(n * (p.fabric ? 2 : 1)) &&
+            n >= 0 &&
+            n <= 100000,
+          "Check quantities.",
+        );
+        db.prepare("UPDATE stock SET qty=? WHERE sku=? AND variant=?").run(
+          n,
+          p.id,
+          variant,
+        );
+      }
+      const raw = JSON.parse(
+        db.prepare("SELECT data FROM inventory WHERE id=?").get(p.id).data,
+      );
+      if (!stockOnly) {
+        need(amount(row.price, 1), "Check price.");
+        raw.price = row.price;
+        if (row.cost !== undefined) {
+          need(amount(row.cost), "Check unit cost.");
+          db.prepare("INSERT OR REPLACE INTO costs VALUES(?,?)").run(
+            row.id,
+            row.cost,
+          );
+        }
+      }
+      raw.version = (raw.version || 0) + 1;
+      db.prepare("UPDATE inventory SET data=? WHERE id=?").run(
+        JSON.stringify(raw),
+        p.id,
+      );
+    }
+  });
+}
+export function dashboard() {
+  return {
+    ...operations(),
+    readiness: readiness(db),
+    staff: db
+      .prepare(
+        "SELECT id,username,role FROM members WHERE role!='customer' ORDER BY username",
+      )
+      .all(),
+    coupons: db
+      .prepare(
+        "SELECT * FROM promotions LEFT JOIN schedules USING(code) ORDER BY expires DESC",
+      )
+      .all(),
+    costs: Object.fromEntries(
+      db
+        .prepare("SELECT * FROM costs")
+        .all()
+        .map((r) => [r.sku, r.amount]),
+    ),
+    expenses: db.prepare("SELECT * FROM expenses ORDER BY day DESC").all(),
+    reviews: db
+      .prepare(
+        "SELECT * FROM reviews LEFT JOIN review_media USING(member,sku) ORDER BY at DESC",
+      )
+      .all(),
+  };
+}
+export async function manage(input, authorized) {
+  const { id, action, code, percent, minimum, expires, rows, label } = input;
+  let setup;
+  if (action === "codRefund") await refundRequest(input);
+  else if (action === "resolveMessage") {
+    need(
+      typeof id === "string" &&
+        typeof input.state === "string" &&
+        db
+          .prepare(
+            "UPDATE messages SET delivery='resolved' WHERE oid=? AND state=? AND delivery='review'",
+          )
+          .run(id, input.state).changes,
+      "Check message status.",
+    );
+  } else if (
+    ["policy", "case", "note", "purchase", "import"].includes(action)
+  ) {
+    change(input);
+    if (action === "case" && input.next === "approved") await pickup(id);
+  } else if (action === "coupon") {
+    need(
+      typeof code === "string" &&
+        /^[A-Z0-9_-]{3,24}$/.test(code) &&
+        amount(percent, 1) &&
+        percent <= 99 &&
+        amount(minimum) &&
+        date(expires) >= day(),
+      "Check code, percentage, minimum and expiry.",
+    );
+    if (input.starts) need(date(input.starts) <= expires, "Check the date.");
+    db.prepare("INSERT OR REPLACE INTO schedules VALUES(?,?)").run(
+      code,
+      input.starts || "",
+    );
+    db.prepare("INSERT OR REPLACE INTO promotions VALUES(?,?,?,?)").run(
+      code,
+      percent,
+      minimum,
+      expires,
+    );
+  } else if (action === "removeCoupon")
+    db.prepare("DELETE FROM promotions WHERE code=?").run(code);
+  else if (action === "expense") {
+    need(
+      typeof label === "string" &&
+        label.trim() &&
+        label.length <= 120 &&
+        amount(input.amount, 1) &&
+        date(input.day) <= day(),
+      "Check expense description, date and amount.",
+    );
+    db.prepare("INSERT INTO expenses VALUES(?,?,?,?)").run(
+      randomUUID(),
+      input.day,
+      label.trim(),
+      input.amount,
+    );
+  } else if (action === "removeExpense")
+    db.prepare("DELETE FROM expenses WHERE id=?").run(id);
+  else if (action === "bulk") bulk(rows, false);
+  else if (action === "staff") {
+    need(["stock", "dispatch"].includes(input.role), "Choose a role.");
+    const info = await credentials(input, input.role);
+    need(authorized(), "Sign in again.");
+    setup = create(info);
+  } else if (action === "revoke") revoke(id);
+  else if (action === "moderate") {
+    need(
+      ["approved", "hidden"].includes(input.status),
+      "Select a review action.",
+    );
+    need(
+      db
+        .prepare(
+          "UPDATE reviews SET status=? WHERE member=? AND sku=? AND at=?",
+        )
+        .run(input.status, input.member, id, input.at).changes,
+      "Refresh to see the latest review.",
+    );
+  } else throw Error();
+  record(
+    "Manager · " + action,
+    action === "staff" ? input.username : id || code || null,
+  );
+  return { ok: true, setup };
+}
+export function teamData(user, input) {
+  if (!user) {
+    need(["session", "logout"].includes(input.action), "Sign in again.");
+    return { user: null };
+  }
+  const inventory = user.role === "stock";
+  if (input.action === "bulk") {
+    need(inventory, "Inventory role required.");
+    bulk(input.rows, true);
+    record("Staff updated quantities", user.username);
+  } else if (input.action === "dispatch") {
+    need(
+      !inventory && ["packed", "shipped", "delivered"].includes(input.next),
+      "Dispatch role required.",
+    );
+    updateOrder(input);
+    record("Staff " + user.username + " · " + input.next, input.id);
+  } else
+    need(["session", "login"].includes(input.action), "Action unavailable.");
+  if (inventory)
+    return {
+      user,
+      products: products().map(
+        ({ name, id, color, version, stock, options, fabric, image }) => ({
+          name,
+          id,
+          color,
+          version,
+          stock,
+          options,
+          fabric,
+          image,
+        }),
+      ),
+    };
+  return {
+    user,
+    orders: db
+      .prepare(
+        "SELECT * FROM orders WHERE status IN ('paid','test-paid','cod-due','packed','shipped') ORDER BY rowid DESC",
+      )
+      .all()
+      .map((o) => {
+        const {
+          name,
+          phone,
+          address,
+          pin,
+          city,
+          state,
+          lines,
+          shipment,
+          cod,
+          total,
+          gift,
+          message,
+        } = JSON.parse(o.details);
+        return {
+          id: o.id,
+          status: o.status,
+          name,
+          phone,
+          address,
+          pin,
+          city,
+          state,
+          gift,
+          message,
+          cod,
+          ...(cod ? { total } : {}),
+          review: !!shipment?.review,
+          lines: lines.map(({ name, option, qty, id }) => ({
+            id,
+            name,
+            option,
+            qty,
+          })),
+        };
+      }),
+  };
+}

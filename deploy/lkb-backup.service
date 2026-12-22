@@ -1,0 +1,12 @@
+[Service]
+User=lkb
+WorkingDirectory=/var/lib/lkb
+Environment=SHOP_DB=/var/lib/lkb/shop.sqlite
+StateDirectory=lkb
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Type=oneshot
+ExecStart=/usr/bin/node /opt/lkb/backup.mjs

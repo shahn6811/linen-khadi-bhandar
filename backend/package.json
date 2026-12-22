@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "name": "@lkb/backend",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/api.mjs",
+    "test": "node --test test/*.test.mjs",
+    "backup": "node scripts/backup.mjs"
+  },
+  "dependencies": {
+    "web-push": "3.6.7"
+  }
+}

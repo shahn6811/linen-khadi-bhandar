@@ -1,0 +1,27 @@
+{
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "name": "linen-khadi-bhandar",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node backend/scripts/build-push.mjs && npm run build -w frontend",
+    "test": "npm test -w backend",
+    "dev:api": "npm run dev -w backend",
+    "dev:web": "npm run dev -w frontend",
+    "backup": "node backend/scripts/backup.mjs",
+    "gateway": "node --env-file=launch.env server.mjs",
+    "migrate": "node backend/scripts/import-legacy.mjs",
+    "test:restore":"node scripts/rehearsal.mjs","test:ui": "node scripts/ui-test.cjs && node scripts/ui-test.cjs --commerce && node scripts/payment-ui.cjs && node scripts/identity.cjs",
+    "prepare:store": "node backend/scripts/prepare-store.mjs",
+    "check:launch": "node backend/scripts/check-launch.mjs",
+    "enroll": "node backend/scripts/enroll.mjs",
+    "verify:backup": "node backend/scripts/verify-backup.mjs"
+  }
+}

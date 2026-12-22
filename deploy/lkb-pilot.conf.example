@@ -1,0 +1,5 @@
+# Pilot only. Add approved tester addresses before deny all.
+# Replace these rules with "allow all;" only after sign-off. Keep the separate admin rules.
+allow 127.0.0.1;
+allow ::1;
+deny all;

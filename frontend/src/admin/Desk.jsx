@@ -1,0 +1,573 @@
+import { hi } from "../shared/words.js";
+import { useState } from "react";
+import { money } from "../shared/money.js";
+import { date } from "./model.js";
+const template =
+  "id,name,type,color,price,weight,options,quantity\nTEST01,Sample shirt,garment,Blue,999,300,S|M|L,2|3|4\nTEST02,Sample roll,fabric,White,450,120,1|1.5|2,15";
+function parse(csv) {
+  const [header, ...lines] = csv.trim().split(/\r?\n/);
+  if (header !== template.split("\n")[0] || !lines.length || lines.length > 100)
+    throw Error();
+  return lines.map((line) => {
+    const fields = line.split(",").map((x) => x.trim());
+    if (fields.length !== 8 || fields.some((x) => !x || x.includes('"')))
+      throw Error();
+    const [id, name, type, color, price, weight, options, qty] = fields;
+    return {
+      id,
+      name,
+      type,
+      color,
+      price: Number(price),
+      weight: Number(weight),
+      options: options.split("|"),
+      quantity: qty.split("|").map((x) => (x ? Number(x) : NaN)),
+    };
+  });
+}
+const paid = (o) =>
+  ["test-paid", "paid", "packed", "shipped", "delivered"].includes(o.status) &&
+  (!o.cod || o.status === "delivered");
+export function Desk({
+  title,
+  data: { management: m, orders, products },
+  busy,
+  save,
+}) {
+  const [search, set] = useState(""),
+    [segment, filter] = useState("all"),
+    [rows, preview] = useState([]),
+    [sku, pick] = useState("");
+  const selected = products.find((p) => p.id === sku),
+    rules = m.policy;
+  const submit =
+    (action, extra = {}) =>
+    (e) => {
+      e.preventDefault();
+      const input = Object.fromEntries(new FormData(e.currentTarget));
+      for (const k of ["limit", "days", "threshold", "cost", "qty", "tax"])
+        if (k in input) input[k] = Number(input[k]);
+      if (action === "policy")
+        input.pins = input.pins.split(/[,\s]+/).filter(Boolean);
+      save({ ...input, ...extra, action });
+    };
+  const find = (...args) =>
+    args.join(" ").toLowerCase().includes(search.toLowerCase());
+  const field = (
+    <label>
+      Search
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => set(e.target.value)}
+      />
+    </label>
+  );
+  if (title === "Requests")
+    return (
+      <>
+        {field}
+        {!m.cases.length && <p>No requests yet</p>}
+        {m.cases
+          .filter((c) => find(c.oid, c.kind, c.state, c.reason))
+          .map((c) => {
+            const o = orders.find((o) => o.id === c.oid),
+              l = o?.lines[c.line],
+              codReturn = c.kind === "return" && o?.cod,
+              payout = c.jobs?.find((j) => j.kind === "refund");
+            return (
+              <section className="desk" key={c.id}>
+                <strong>
+                  {c.kind} · {c.state}
+                </strong>
+                <small>
+                  {date(c.at)} · {o?.name} · {money(o.total)}
+                </small>
+                <small>{c.oid}</small>
+                {l && (
+                  <p>
+                    {l.name} · {l.option} → {c.size} × {l.qty}
+                  </p>
+                )}
+                <p>{c.reason}</p>{" "}
+                {c.jobs?.map((j) => (
+                  <p key={j.kind} style={{ overflowWrap: "anywhere" }}>
+                    {o.mode === "demo" ? "Preview · " : ""}
+                    {j.kind} · {j.state} {j.ref}
+                  </p>
+                ))}
+                {c.state === "open" && c.kind !== "cancel" && (
+                  <small>
+                    {o.mode === "demo"
+                      ? "Approval simulates reverse pickup."
+                      : "Check pickup address before approval. Enabled pickup automation books the return."}
+                  </small>
+                )}
+                {payout?.state === "review" && (
+                  <p>
+                    Check RazorpayX receipt {c.id}. Enter the existing link ID
+                    to reconcile. Do not issue another payout.
+                  </p>
+                )}
+                {["open", "approved"].includes(c.state) ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      save({
+                        action:
+                          codReturn &&
+                          e.nativeEvent.submitter.value === "completed"
+                            ? "codRefund"
+                            : "case",
+                        inspected: e.currentTarget.elements.inspected?.checked,
+                        reference: e.currentTarget.elements.reference?.value,
+                        id: c.id,
+                        next: e.nativeEvent.submitter.value,
+                        note: e.currentTarget.elements.note.value,
+                      });
+                    }}
+                  >
+                    <label>
+                      Reply to customer
+                      <textarea
+                        name="note"
+                        defaultValue={c.note}
+                        maxLength={240}
+                      />
+                    </label>
+                    {c.state === "approved" &&
+                      o.mode !== "demo" &&
+                      !o.cod &&
+                      c.kind !== "exchange" &&
+                      o.status !== "refunded" && (
+                        <p>
+                          Issue the refund in Orders after inspection. Wait for
+                          confirmation before completing.
+                        </p>
+                      )}
+                    {c.state === "approved" && (
+                      <label>
+                        <input type="checkbox" name="inspected" required />{" "}
+                        {codReturn
+                          ? hi
+                            ? "सामान जाँचा · पूरी राशि वापस करें"
+                            : "Received and inspected · authorize full COD refund"
+                          : o.mode !== "demo"
+                            ? c.kind === "exchange"
+                              ? "Received and inspected · enter new tracking in reply"
+                              : o.cod && c.kind === "return"
+                                ? "Items inspected and cash refunded manually"
+                                : "Confirm stock can be restored and any shipment is cancelled"
+                            : c.kind === "cancel"
+                              ? "Confirm cancellation and restock"
+                              : "Items received and inspected"}
+                      </label>
+                    )}
+                    <button
+                      className="primary"
+                      disabled={busy || (!!payout && payout.state !== "review")}
+                      value={c.state === "open" ? "approved" : "completed"}
+                    >
+                      {c.state === "open"
+                        ? "Approve"
+                        : codReturn
+                          ? payout
+                            ? "Check payout"
+                            : o.mode === "demo"
+                              ? "Simulate COD refund"
+                              : "Issue COD refund link"
+                          : "Complete and adjust stock"}
+                    </button>
+                    {payout?.state === "review" && (
+                      <label>
+                        Existing payout link ID
+                        <input
+                          name="reference"
+                          required
+                          pattern="poutlk_[A-Za-z0-9]+"
+                        />
+                      </label>
+                    )}
+                    <button
+                      formNoValidate
+                      disabled={busy || !!payout}
+                      value="declined"
+                    >
+                      Decline
+                    </button>
+                  </form>
+                ) : (
+                  <p>{c.note}</p>
+                )}
+              </section>
+            );
+          })}
+      </>
+    );
+  if (title === "Customers")
+    return (
+      <>
+        {field}
+        <label>
+          Customer segment
+          <select value={segment} onChange={(e) => filter(e.target.value)}>
+            <option value="all">All</option>
+            <option value="new">No purchases</option>
+            <option value="repeat">Repeat buyers</option>
+          </select>
+        </label>
+        {!m.customers.length && <p>No registered customers</p>}
+        {m.customers.map((c) => {
+          const history = orders.filter((o) => o.member === c.id),
+            sales = history.filter(paid);
+          if (
+            !find(
+              c.username,
+              c.email,
+              c.note,
+              ...history.map((o) => o.phone),
+            ) ||
+            (segment === "new" && sales.length) ||
+            (segment === "repeat" && sales.length < 2)
+          )
+            return null;
+          return (
+            <details className="desk" key={c.id}>
+              <summary>
+                {c.username} · {money(sales.reduce((s, o) => s + o.total, 0))}
+              </summary>
+              <small>{c.email}</small>
+              {history.map((o) => (
+                <p key={o.id}>
+                  {date(o.date)} · {o.status} · {money(o.total)}
+                  <small>{o.id}</small>
+                </p>
+              ))}
+              <form onSubmit={submit("note", { id: c.id })}>
+                <label>
+                  Private note
+                  <textarea name="note" maxLength={500} defaultValue={c.note} />
+                </label>
+                <button disabled={busy}>Save note</button>
+              </form>
+            </details>
+          );
+        })}
+      </>
+    );
+  if (title === "Purchases")
+    return (
+      <>
+        <form onSubmit={submit("purchase")}>
+          <label>
+            Supplier
+            <input name="supplier" list="vendors" required maxLength={100} />
+          </label>
+          <datalist id="vendors">
+            {[...new Set(m.purchases.map((p) => p.supplier))].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </datalist>
+          <label>
+            Product
+            <select
+              name="id"
+              required
+              value={sku}
+              onChange={(e) => pick(e.target.value)}
+            >
+              <option value="">Select</option>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id} · {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Variant
+            <select name="variant" required>
+              {selected &&
+                Object.keys(selected.stock).map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Quantity
+            <input
+              required
+              name="qty"
+              type="number"
+              min={selected?.fabric ? 0.5 : 1}
+              step={selected?.fabric ? 0.5 : 1}
+            />
+          </label>
+          <label>
+            Unit cost
+            <input required name="cost" type="number" min="0" />
+          </label>
+          <button className="primary" disabled={busy}>
+            Receive stock and update cost
+          </button>
+        </form>
+        {m.purchases.map((p, i) => (
+          <p className="desk" key={i}>
+            {p.supplier} · {money(p.cost * p.qty)}
+            <small>
+              {date(p.at)} · {p.sku} · {p.variant} × {p.qty}
+            </small>
+          </p>
+        ))}
+      </>
+    );
+  if (title === "Stock history")
+    return (
+      <>
+        {field}
+        {!m.movements.length && <p>No adjustments yet</p>}
+        {m.movements
+          .filter((r) => find(r.sku, r.variant))
+          .map((r, i) => (
+            <div className="desk" key={i}>
+              {r.sku} · {r.variant} · {r.before} → {r.after}
+              <small>{date(r.at.replace(" ", "T") + "Z")}</small>
+            </div>
+          ))}
+      </>
+    );
+  if (title === "Import CSV")
+    return (
+      <>
+        <p>
+          Use UTF-8 CSV with up to 100 new products. Avoid commas in names. Add
+          photos before publishing.
+        </p>
+        <a
+          download="products.csv"
+          href={"data:text/csv;charset=utf-8," + encodeURIComponent(template)}
+        >
+          Download template
+        </a>
+        <label>
+          Choose CSV
+          <input
+            type="file"
+            accept=".csv"
+            onChange={async (e) => {
+              const f = e.target.files[0];
+              preview([]);
+              try {
+                if (f.size > 150000) throw Error();
+                preview(parse(await f.text()));
+              } catch {
+                preview(null);
+              }
+            }}
+          />
+        </label>
+        {!rows ? (
+          <p role="alert">Check CSV rows.</p>
+        ) : (
+          !!rows.length && (
+            <>
+              <button
+                disabled={busy}
+                onClick={() => save({ action: "import", rows })}
+              >
+                Import hidden drafts · {rows.length}
+              </button>
+              {rows.map((r, i) => (
+                <p key={i}>
+                  {r.id} · {r.name} · {money(r.price)}
+                </p>
+              ))}
+            </>
+          )
+        )}
+      </>
+    );
+  if (title === "Store rules")
+    return (
+      <>
+        <form onSubmit={submit("policy")}>
+          {[
+            ["limit", "COD maximum ₹ · 0 disables"],
+            ["days", "Estimated days · 0 hides"],
+            ["threshold", "Low stock threshold"],
+            ["tax", "Included GST % · practice only"],
+          ].map(([k, label]) => (
+            <label key={k}>
+              {label}
+              <input
+                name={k}
+                type="number"
+                min="0"
+                step={k === "tax" ? 0.01 : 1}
+                required
+                defaultValue={rules[k]}
+              />
+            </label>
+          ))}
+          <label>
+            COD PIN codes · blank allows all served areas
+            <input name="pins" defaultValue={rules.pins.join(", ")} />
+          </label>
+          <label>
+            Seller and address
+            <textarea
+              name="seller"
+              maxLength={220}
+              defaultValue={rules.seller}
+            />
+          </label>
+          <label>
+            GSTIN
+            <input
+              name="gstin"
+              pattern="[A-Z0-9]{15}"
+              defaultValue={rules.gstin}
+            />
+          </label>
+          <button disabled={busy} className="primary">
+            Save rules
+          </button>
+        </form>
+      </>
+    );
+  if (title === "System health")
+    return (
+      <>
+        <div className="desk">
+          <p>Uptime in minutes · {m.metrics.minutes}</p>
+          <p>Requests since restart · {m.metrics.requests}</p>
+          <p>Server errors · {m.metrics.failures}</p>
+          {m.metrics.latest && <small>{date(m.metrics.latest)}</small>}
+        </div>
+        {m.readiness && (
+          <div className="desk launchReview">
+            <h3>{hi ? "लॉन्च की तैयारी" : "Launch readiness"}</h3>
+            <p>
+              {hi
+                ? "खरीद के लिए उपलब्ध गैर-नमूना उत्पाद"
+                : "Purchasable non-sample products"}{" "}
+              · {m.readiness.ready} / {m.readiness.real}
+            </p>
+            <p>
+              {hi ? "नमूने" : "Samples"} · {m.readiness.samples} &nbsp;{" "}
+              {hi ? "छिपे उत्पाद" : "Hidden non-samples"} · {m.readiness.hidden}
+            </p>
+            {m.readiness.samples > 0 && (
+              <p>
+                {hi
+                  ? "लाइव स्टोर में नमूने शामिल नहीं होंगे।"
+                  : "The clean store excludes samples. Check stock and photo rights before launch."}
+              </p>
+            )}
+            {!m.readiness.seller && (
+              <p>
+                {hi
+                  ? "स्टोर नियम में विक्रेता की जानकारी भरें।"
+                  : "Add seller details in Store rules for receipts."}
+              </p>
+            )}
+            {m.readiness.issues.map(({ id, reasons }) => (
+              <p key={id}>
+                {id} ·{" "}
+                {reasons
+                  .map((v) =>
+                    hi
+                      ? {
+                          Price: "मूल्य",
+                          Colour: "रंग",
+                          Weight: "वज़न",
+                          Stock: "स्टॉक",
+                          Photo: "फ़ोटो",
+                        }[v]
+                      : v,
+                  )
+                  .join(", ")}
+              </p>
+            ))}
+            <small>
+              {hi
+                ? "भुगतान, डिलीवरी और ईमेल की अलग से जाँच करें।"
+                : "Verify payments, shipping and email separately."}
+            </small>
+          </div>
+        )}
+        <p>
+          WhatsApp · {m.waPending}{" "}
+          {hi ? "लंबित या जाँच आवश्यक" : "pending or needing review"}
+        </p>
+        {m.waReview?.map((j) => (
+          <div className="desk" key={j.oid + j.state}>
+            <p>
+              {j.oid} · {j.state}
+            </p>
+            <button
+              disabled={busy}
+              className="outline"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    hi
+                      ? "WhatsApp स्थिति जाँच ली?"
+                      : "Checked delivery in WhatsApp Manager and handled any missed update?",
+                  )
+                )
+                  save({ action: "resolveMessage", id: j.oid, state: j.state });
+              }}
+            >
+              {hi ? "जाँच पूरी" : "Mark reviewed"}
+            </button>
+          </div>
+        ))}
+        <h3>{hi ? "बैग रिमाइंडर" : "Cart reminders"}</h3>
+        {m.cartMailStats?.map((s) => (
+          <p key={s.state}>
+            {s.state || "Opted in"} · {s.n}
+          </p>
+        ))}
+        <p>Pending emails · {m.metrics.mail}</p>
+        {m.metrics.backupError && (
+          <p role="alert">Backup failed · {date(m.metrics.backupError)}</p>
+        )}
+        <p>Last automatic backup · {m.backup ? date(m.backup) : "—"}</p>
+        <p>Push queue · {m.jobs.queued}</p>
+        <p>Retrying · {m.jobs.retrying}</p>
+      </>
+    );
+  return null;
+}
+export function Insights({ sales }) {
+  const map = new Map();
+  for (const o of sales)
+    for (const l of o.lines) {
+      const v = map.get(l.id) || { qty: 0, value: 0 };
+      v.qty += l.units;
+      v.value += l.units * l.price;
+      map.set(l.id, v);
+    }
+  return (
+    !!sales.length && (
+      <details className="desk">
+        <summary>Top products before discounts</summary>
+        <p>
+          Average order ·{" "}
+          {money(
+            Math.round(sales.reduce((a, o) => a + o.total, 0) / sales.length),
+          )}
+        </p>
+        {[...map]
+          .sort((a, b) => b[1].value - a[1].value)
+          .slice(0, 10)
+          .map(([id, v]) => (
+            <p key={id}>
+              {id} · {v.qty} · {money(v.value)}
+            </p>
+          ))}
+      </details>
+    )
+  );
+}

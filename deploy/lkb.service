@@ -1,0 +1,30 @@
+[Unit]
+Description=Linen Khadi Bhandar shop
+After=network-online.target
+[Service]
+User=lkb
+WorkingDirectory=/opt/lkb
+Environment=SHOP_DB=/var/lib/lkb/shop.sqlite
+StateDirectory=lkb
+StateDirectoryMode=0700
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateDevices=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStopSec=100
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+EnvironmentFile=/etc/lkb/shop.env
+ExecStartPre=/usr/bin/node /opt/lkb/backend/scripts/check-launch.mjs
+ExecStart=/usr/bin/node /opt/lkb/server.mjs
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

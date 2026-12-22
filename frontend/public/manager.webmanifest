@@ -1,0 +1,22 @@
+{
+  "name": "LKB Manager",
+  "short_name": "LKB Manager",
+  "id": "/admin/",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#fffcf7",
+  "theme_color": "#49251e",
+  "icons": [
+    {
+      "src": "/manager192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/manager512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

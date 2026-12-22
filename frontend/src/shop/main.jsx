@@ -1,0 +1,1514 @@
+import { post } from "./Account.jsx";
+import { useRef } from "react";
+import { Delivery } from "./Delivery.jsx";
+import { Edit, productTitle, CompareTray } from "./Edit.jsx";
+import { Invoice } from "../shared/Invoice.jsx";
+import { Tools, hi, localise, search } from "../shared/language.jsx";
+import { useMemo } from "react";
+import { Home, UserRound, Bell } from "lucide-react";
+import { Featured } from "./Featured.jsx";
+import { featured } from "../shared/featured.js";
+import { useDialog } from "../shared/dialog.jsx";
+import { useState, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Search,
+  ShoppingBag,
+  Heart,
+  X,
+  ArrowDownUp,
+  LayoutGrid,
+  Grid2X2,
+  ChevronDown,
+  Menu,
+  CheckCircle,
+  SlidersHorizontal,
+  Plus,
+  Truck,
+  Scissors,
+  Ruler,
+  MapPin,
+} from "lucide-react";
+import { money } from "../shared/money.js";
+import { Brand } from "../shared/Brand.jsx";
+import { useStorefront } from "./useStorefront.js";
+import { useSaved } from "./useSaved.js";
+import { Campaign } from "./Campaign.jsx";
+import { ProductDetails } from "./ProductDetails.jsx";
+import { Bag } from "./Bag.jsx";
+import { units, options } from "./variants.js";
+import { Account, useAccount, carryBag } from "./Account.jsx";
+const groups = ["All pieces", "Fabrics", "Ready-made"];
+function ShopContact({ config: c }) {
+  const phone =
+      c.phone ||
+      c.contact?.match(/(?:\+91[ -]?)?[6-9]\d{9}/)?.[0] ||
+      (c.whatsapp ? "+" + c.whatsapp : ""),
+    email =
+      c.supportEmail || c.contact?.match(/[\w.+-]+@[\w.-]+\.[a-zA-Z]+/)?.[0];
+  return (
+    <div className="shopContact">
+      {phone && <a href={"tel:" + phone.replace(/[^+0-9]/g, "")}>{phone}</a>}
+      {email && <a href={"mailto:" + email}>{email}</a>}
+      {c.features?.showMap && (c.mapUrl || c.location) && (
+        <a
+          target="_blank"
+          rel="noopener noreferrer"
+          href={
+            c.mapUrl ||
+            "https://www.google.com/maps/search/?api=1&query=" +
+              encodeURIComponent(c.brand + ", " + c.location)
+          }
+        >
+          <MapPin size={16} />
+          {c.mapUrl
+            ? hi
+              ? "Google Maps पर देखें"
+              : "View on Google Maps"
+            : hi
+              ? "Google Maps पर खोजें"
+              : "Find on Google Maps"}{" "}
+          ↗
+        </a>
+      )}
+    </div>
+  );
+}
+function App() {
+  const [compact, setCompact] = useSaved("compact-grid");
+  const [limit, setLimit] = useState(12),
+    [kind, setKind] = useState("");
+  const [photo, setPhoto] = useState(0),
+    [zoom, setZoom] = useState(false),
+    [copied, setCopied] = useState(false),
+    [size, setSize] = useState(""),
+    [stockOnly, setStockOnly] = useState(false),
+    [pin, setPin] = useState("");
+  const {
+    settings: raw,
+    products: inventory,
+    refresh,
+    offline,
+  } = useStorefront();
+  const config =
+    raw && hi
+      ? {
+          ...raw,
+          story: raw.hindiStory || raw.story,
+          policies: raw.hindiPolicies || raw.policies,
+        }
+      : raw;
+  const products = useMemo(() => inventory.map(localise), [inventory]);
+  const account = useAccount(products, config?.mode === "demo");
+  const uid = account.user?.id;
+  const identityReady = Object.hasOwn(account, "user") || !!account.error;
+  const [browsing, browse] = useState(() =>
+    new URLSearchParams(location.search).has("collection"),
+  );
+  const [recent, setRecent] = useSaved("recent", uid),
+    [compare, choose] = useSaved("compare", uid);
+  useEffect(() => {
+    setPin("");
+    setOffer(null);
+    setReceipt(null);
+    setQuery("");
+  }, [uid]);
+  const [remind, dismiss] = useState(false);
+  useEffect(() => {
+    dismiss(
+      (() => {
+        try {
+          return (
+            Number(localStorage.getItem("bagUpdated-" + uid)) > 0 &&
+            Date.now() - Number(localStorage.getItem("bagUpdated-" + uid)) >
+              3600000
+          );
+        } catch {
+          return false;
+        }
+      })(),
+    );
+  }, [uid]);
+  const [offer, setOffer] = useState(null);
+  const loaded = !!config;
+  const online = loaded && config.mode !== "demo";
+  const [last, setLastOrder] = useSaved("last-order", uid),
+    [bag, setBag] = useSaved("bag", uid),
+    [guestLikes, setLikes] = useSaved("likes", uid),
+    [group, setGroup] = useState(0),
+    [panel, setPanel] = useState(""),
+    [query, setQuery] = useState(""),
+    [sort, setSort] = useState(""),
+    [item, setItem] = useState(null),
+    [opt, setOption] = useState(""),
+    [err, setError] = useState(""),
+    [receipt, setReceipt] = useState(null),
+    [busy, setBusy] = useState(false);
+  const product = (id) => products.find((p) => p.id === id);
+  const [direct, buy] = useState(null);
+  const cartKey = JSON.stringify(bag);
+  const previousCart = useRef({});
+  useEffect(() => {
+    const prev = previousCart.current;
+    previousCart.current = { uid, cartKey };
+    if (!uid || prev.uid !== uid || prev.cartKey === cartKey) return;
+    const timer = setTimeout(() => {
+      post("member", { action: "cart", items: bag, accountId: uid }).catch(
+        () => {},
+      );
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [cartKey, uid]);
+  const cart = direct && panel === "Checkout" ? [direct] : bag;
+  const lines = cart.filter((l) => product(l.id)?.options.includes(l.option));
+  const lost = loaded && lines.length < cart.length;
+  const cost = (l) =>
+    product(l.id).price * units(product(l.id), l.option) * l.qty;
+  const subtotal = lines.reduce((n, l) => n + cost(l), 0);
+  const deal =
+    (offer?.redeem || config?.features?.coupons) &&
+    offer?.subtotal === subtotal &&
+    (!offer.redeem || offer.redeem === account.user?.id)
+      ? offer
+      : null;
+  const total =
+    Math.round(
+      ((config?.shipping || 0) + subtotal - (deal?.discount || 0)) * 100,
+    ) / 100;
+  useEffect(() => {
+    if (offer && !deal) setOffer(null);
+  }, [subtotal, offer]);
+
+  const remaining = (p, o) =>
+    p.stock[p.fabric ? "roll" : o] -
+    lines
+      .filter((l) => l.id === p.id && (p.fabric || l.option === o))
+      .reduce((n, l) => n + l.qty * units(p, l.option), 0);
+  const available = (p, o) =>
+    p.options.includes(o) && remaining(p, o) >= units(p, o);
+  const [quote, setQuote] = useState("");
+  const currentQuote = JSON.stringify([
+    config?.shipping,
+    config?.version,
+    lines.map((l) => [l.id, l.option, l.qty, product(l.id).price]),
+  ]);
+  const changed = panel === "Checkout" && currentQuote !== quote;
+  function show(page) {
+    if (
+      page === "Details" ||
+      page === "Order confirmed" ||
+      page === "Order status" ||
+      (direct && page !== "Checkout")
+    )
+      setOffer(null);
+    if (page === "My account") account.act();
+    if (page !== "Checkout") buy(null);
+    if (page === "Checkout") setQuote(currentQuote);
+    if (zoom) setZoom(false);
+    if (new URLSearchParams(location.search).has("info"))
+      history.replaceState(null, "", location.pathname);
+    if (
+      panel === "Order status" &&
+      page !== "Order status" &&
+      location.search.includes("order=")
+    )
+      history.replaceState(null, "", location.pathname);
+    if (
+      panel === "Details" &&
+      page !== "Details" &&
+      location.search.includes("product=")
+    )
+      history.replaceState(
+        null,
+        "",
+        location.pathname + (history.state?.fromCollection || ""),
+      );
+    if (page !== "Details") document.title = config?.brand || "Shop";
+    setError("");
+    setPanel(page);
+  }
+  useDialog(loaded && panel, busy, () => (zoom ? setZoom(false) : show("")));
+  const shortage = lines.some((l) => remaining(product(l.id), l.option) < 0);
+  function clearFilters() {
+    setKind("");
+    setSize("");
+    setStockOnly(false);
+    setQuery("");
+  }
+  function openProduct(p) {
+    document.querySelector(".drawer.detail")?.scrollTo(0, 0);
+    setRecent((r) => [p.id, ...r.filter((id) => id !== p.id)].slice(0, 6));
+    setItem(p.id);
+    setCopied(false);
+    setPhoto(0);
+    setZoom(false);
+    setOption(
+      !p.fabric && size && available(p, size)
+        ? size
+        : options(p).find((o) => available(p, o)) || options(p)[0],
+    );
+    show("Details");
+    document.title = p.name + " | " + config.brand;
+  }
+  useEffect(() => {
+    const restore = () => {
+      const id = new URLSearchParams(location.search).get("product");
+      if (!id) {
+        const params = new URLSearchParams(location.search);
+        browse(params.has("collection"));
+        if (params.has("collection")) {
+          clearFilters();
+          setGroup(Number(params.get("collection")) || 0);
+          setKind(params.get("kind") || "");
+        }
+        if (panel === "Details") show("");
+        return;
+      }
+      const found = product(id);
+      if (found) {
+        openProduct(found);
+        const variant = new URLSearchParams(location.search).get("variant");
+        if (found.options.includes(variant)) setOption(variant);
+      } else if (loaded) setError("This item is no longer available.");
+    };
+    if (loaded && panel !== "Details") restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [loaded, products, panel === "Details"]);
+
+  function shop(i = 0) {
+    browse(false);
+    history.replaceState(null, "", location.pathname);
+    show("");
+    setGroup(i);
+    clearFilters();
+    requestAnimationFrame(() =>
+      document
+        .querySelector("#collection")
+        ?.scrollIntoView({ behavior: "smooth" }),
+    );
+  }
+  function selectCollection(g, k) {
+    browse(true);
+    show("");
+    clearFilters();
+    setGroup(g);
+    window.scrollTo(0, 0);
+    setKind(k);
+    history.pushState(
+      null,
+      "",
+      "?collection=" + g + "&kind=" + encodeURIComponent(k),
+    );
+  }
+  function detail(p) {
+    history.pushState(
+      { fromCollection: browsing ? location.search : null },
+      "",
+      "?product=" + encodeURIComponent(p.id),
+    );
+    openProduct(p);
+  }
+  function adjust(id, option, delta) {
+    try {
+      localStorage.setItem("bagUpdated-" + uid, String(Date.now()));
+    } catch {}
+    dismiss(false);
+    const line = bag.find((l) => l.id === id && l.option === option);
+    setBag(
+      line
+        ? bag
+            .map((l) => (l === line ? { ...l, qty: l.qty + delta } : l))
+            .filter((l) => l.qty > 0)
+        : [...bag, { id, option, qty: 1 }],
+    );
+  }
+  async function track(id) {
+    try {
+      const r = await fetch("/api/status/" + encodeURIComponent(id), {
+        headers:
+          last.id === id && last.requestId
+            ? { "X-Checkout-Request": last.requestId }
+            : {},
+      });
+      if (!r.ok) throw Error();
+      const data = await r.json();
+      setReceipt({ ...data, id });
+      show("Order status");
+      if (
+        ["paid", "packed", "shipped", "delivered"].includes(data.status) &&
+        last.id === id &&
+        last.cart === JSON.stringify(bag)
+      )
+        setBag([]);
+    } catch {
+      show("Order status");
+      setReceipt(null);
+      setError("Order unavailable. Contact the shop.");
+    }
+  }
+  useEffect(() => {
+    if (!identityReady) return;
+    const params = new URLSearchParams(location.search);
+    if (params.has("collection")) {
+      setGroup(
+        [1, 2].includes(+params.get("collection"))
+          ? +params.get("collection")
+          : 0,
+      );
+      setKind(params.get("kind") || "");
+      setTimeout(
+        () => document.querySelector("#collection")?.scrollIntoView(),
+        300,
+      );
+    }
+    if (params.has("auth")) {
+      if (params.get("auth") === "success" && uid) {
+        carryBag(uid);
+        history.replaceState(null, "", "/shop/");
+        localStorage.lkbIdentity = crypto.randomUUID();
+      }
+      setPanel("My account");
+    }
+    const info = params.get("info");
+    if (info === "policies") setPanel("Delivery & returns");
+    if (info === "contact") setPanel("Contact us");
+    const id = new URLSearchParams(location.search).get("order");
+    if (id && /^[a-f0-9-]{36}$/.test(id)) track(id);
+  }, [identityReady]);
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      if (
+        !config ||
+        config.paused ||
+        changed ||
+        offline ||
+        shortage ||
+        lost ||
+        !lines.length
+      ) {
+        setError("Please review your bag.");
+        return;
+      }
+      if (config.pins.length && !config.pins.includes(pin)) {
+        setError("Delivery is unavailable for this PIN code.");
+        return;
+      }
+      const payload = {
+        ...Object.fromEntries(new FormData(e.target)),
+        lang: hi ? "hi" : "en",
+        accountId: account.user?.id || null,
+        fromCart: !direct,
+        redeem: !!deal?.redeem,
+        coupon: deal?.redeem ? "" : deal?.code || "",
+        discount: deal?.discount || 0,
+        shipping: config.shipping,
+        termsVersion: config.version,
+        items: lines.map((l) => ({ ...l, price: product(l.id).price })),
+      };
+      if (online) {
+        const digest = Array.from(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              "SHA-256",
+              new TextEncoder().encode(JSON.stringify(payload)),
+            ),
+          ),
+        ).join("-");
+        const old = JSON.parse(sessionStorage.getItem("attempt") || "{}");
+        payload.requestId =
+          old.digest === digest ? old.id : crypto.randomUUID();
+        sessionStorage.setItem(
+          "attempt",
+          JSON.stringify({ id: payload.requestId, digest }),
+        );
+      }
+      let r = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let data = await r.json();
+      if (!r.ok) {
+        sessionStorage.removeItem("attempt");
+        setError(data.error);
+      } else if (data.processing) {
+        setLastOrder({
+          id: data.id,
+          cart: direct ? null : JSON.stringify(bag),
+          requestId: payload.requestId,
+        });
+        setReceipt({ id: data.id, status: "pending", total, processing: true });
+        show("Order status");
+      } else if (data.url) {
+        sessionStorage.removeItem("attempt");
+        (uid ? localStorage : sessionStorage).setItem(
+          uid ? "lkb:" + uid + ":last-order" : "lkb:guest:last-order",
+          JSON.stringify({
+            id: data.id,
+            cart: direct ? null : JSON.stringify(bag),
+            requestId: payload.requestId,
+          }),
+        );
+        location.assign(data.url);
+        return;
+      } else {
+        sessionStorage.removeItem("attempt");
+        setLastOrder({ id: data.id });
+        setReceipt(data);
+        if (!direct) setBag([]);
+        show("Order confirmed");
+      }
+      await refresh();
+    } catch {
+      setError("Connection interrupted. Check the order list before retrying.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (panel !== "Order status" || receipt?.status !== "pending") return;
+    const timer = setInterval(() => track(receipt.id), 15000);
+    return () => clearInterval(timer);
+  }, [panel, receipt?.id, receipt?.status, last.requestId]);
+  const p = product(item);
+  useEffect(() => {
+    if (!config) return;
+    document.title =
+      (panel === "Details" && p ? p.name + " | " : "") + config.brand;
+    document.querySelector('meta[name="description"]').content = (
+      p && panel === "Details" ? p.description || p.name : config.story
+    ).slice(0, 160);
+  }, [config, p, panel]);
+  useEffect(() => {
+    if (p && !p.options.includes(opt)) setOption(p.options[0]);
+  }, [p, opt]);
+  useEffect(() => setLimit(12), [size, stockOnly, group, query, sort, kind]);
+  const matches = products
+    .filter((p) => search(p, query))
+    .sort((a, b) => (sort ? (a.price - b.price) * Number(sort) : 0));
+  const list = matches.filter(
+    (p) =>
+      (!kind || p.kind === kind) &&
+      (!group || group === (p.fabric ? 1 : 2)) &&
+      (!size || (!p.fabric && available(p, size))) &&
+      (!stockOnly || options(p).some((o) => available(p, o))),
+  );
+  const nav = (
+    <>
+      <button onClick={() => selectCollection(0, "")}>Shop all</button>
+      <button onClick={() => selectCollection(1, "")}>Fabrics</button>
+      <button onClick={() => selectCollection(2, "")}>Ready-made</button>
+      <button onClick={() => show("Our story")}>Our story</button>
+    </>
+  );
+  const likes = uid ? account.likes || [] : guestLikes;
+  function heart(p) {
+    return (
+      <button
+        className="heart"
+        aria-label={"Save " + p.name}
+        aria-pressed={likes.includes(p.id)}
+        disabled={account.busy}
+        onClick={() =>
+          uid
+            ? account.act("wishlist", {
+                accountId: uid,
+                id: p.id,
+                saved: !likes.includes(p.id),
+              })
+            : setLikes(
+                likes.includes(p.id)
+                  ? likes.filter((i) => i !== p.id)
+                  : [...likes, p.id],
+              )
+        }
+      >
+        <Heart
+          size={18}
+          fill={likes.includes(p.id) ? "currentColor" : "none"}
+        />
+      </button>
+    );
+  }
+  if (!config || !identityReady)
+    return (
+      <div className="connect" role="status">
+        {offline ? (
+          <>
+            <p>The store is offline.</p>
+            <button onClick={refresh}>Try again</button>
+          </>
+        ) : (
+          "Opening the shop…"
+        )}
+      </div>
+    );
+  const pieces = featured(products, config.featured);
+  const visibleLikes = likes.filter((id) => product(id));
+  return (
+    <>
+      <div className="utility">
+        <div className="strip">
+          {online
+            ? config.mode === "live"
+              ? config.announcement || "Prepaid orders · " + config.contact
+              : "Razorpay test checkout · No real purchases"
+            : "Private preview   ·   No real payments"}{" "}
+          {last.id && (
+            <button onClick={() => track(last.id)}> · Track order →</button>
+          )}
+        </div>
+        <Tools />
+      </div>
+      {config.mode !== "live" && config.announcement && (
+        <div className="notice-line">{config.announcement}</div>
+      )}
+      {config.paused && (
+        <div className="notice-line">
+          Checkout is paused. You can still browse and save pieces.
+        </div>
+      )}
+      {offline && (
+        <button className="notice-line" onClick={refresh}>
+          Connection lost. Retry to update stock.
+        </button>
+      )}
+      {uid && account.savedCart?.length > 0 && !panel && (
+        <div className="recoverBag">
+          <span>
+            {hi ? "आपका पिछला बैग सहेजा गया है" : "Your previous bag is saved"}
+          </span>
+          <button
+            onClick={() => {
+              if (!bag.length) setBag(account.savedCart);
+              show("Your bag");
+            }}
+          >
+            {hi ? "बैग देखें" : "Review bag"}
+          </button>
+          <button
+            onClick={() => account.act("cart", { accountId: uid, items: [] })}
+          >
+            {hi ? "हटाएँ" : "Dismiss"}
+          </button>
+        </div>
+      )}
+      <header className="shopHeader">
+        <button
+          className="mobile"
+          aria-label="Menu"
+          onClick={() => show("Menu")}
+        >
+          <Menu />
+        </button>
+        <a className="brand" href="/shop/">
+          <svg
+            viewBox="-26 -26 52 52"
+            width="46"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            {Array.from({ length: 12 }, (_, i) => (
+              <path
+                key={i}
+                transform={"rotate(" + i * 30 + ")"}
+                d="M0 -5 Q-9 -14 0 -24 Q9 -14 0 -5Z"
+              />
+            ))}
+            <circle r="3" />
+          </svg>
+          <Brand name={config.brand} />
+        </a>
+        <nav>{nav}</nav>
+        <aside>
+          <button
+            aria-label="Search"
+            onClick={() => {
+              setGroup(0);
+              clearFilters();
+              show("Search");
+            }}
+          >
+            <Search />
+          </button>
+          <button
+            aria-label="My account"
+            title="My account"
+            className="profileButton"
+            onClick={() => show("My account")}
+          >
+            <UserRound />
+            <span className="accountName">
+              {account.user?.username || "My account"}
+            </span>
+            {account.ready.length > 0 && <b>{account.ready.length}</b>}
+          </button>
+          <button aria-label="Saved" onClick={() => show("Saved")}>
+            <Heart />
+            {visibleLikes.length > 0 && <b>{visibleLikes.length}</b>}
+          </button>
+          <button aria-label="Bag" onClick={() => show("Your bag")}>
+            <ShoppingBag />
+            {!!lines.length && <b>{lines.reduce((n, l) => n + l.qty, 0)}</b>}
+          </button>
+        </aside>
+      </header>
+
+      {account.ready.length > 0 && (
+        <button className="notice-line" onClick={() => show("My account")}>
+          Back in stock · {account.ready[0].p.name}
+        </button>
+      )}
+      <div className="phonebar">
+        {[
+          [
+            "Home",
+            Home,
+            () => {
+              browse(false);
+              clearFilters();
+              setGroup(0);
+              history.replaceState(null, "", location.pathname);
+              scrollTo(0, 0);
+            },
+          ],
+
+          [
+            "Find",
+            Search,
+            () => {
+              clearFilters();
+              setGroup(0);
+              show("Search");
+            },
+          ],
+          ["Wishlist", Heart, () => show("Saved")],
+          ["Cart", ShoppingBag, () => show("Your bag")],
+          ["Account", UserRound, () => show("My account")],
+        ].map(([name, Icon, fn]) => (
+          <button key={name} onClick={fn}>
+            <Icon size={19} />
+            {name}
+            {name === "Cart" && lines.length > 0 ? " · " + lines.length : ""}
+          </button>
+        ))}
+      </div>
+      {!browsing && (
+        <>
+          {pieces.length > 0 ? (
+            <Featured
+              texture={
+                products.find(
+                  (p) =>
+                    p.fabric &&
+                    p.kind !== "Fabric" &&
+                    p.kind !== "कपड़ा" &&
+                    p.image,
+                )?.image
+              }
+              pieces={pieces}
+              blocked={!!panel}
+              detail={detail}
+              heart={heart}
+            />
+          ) : (
+            <Campaign banners={config.banners} shop={shop} />
+          )}
+
+          <Edit
+            {...{ products, detail, heart, show }}
+            arrivals={config.arrivals || []}
+            select={selectCollection}
+          />
+        </>
+      )}
+      <main id="collection">
+        {remind && !account.savedCart?.length && !!lines.length && (
+          <button
+            className="desk"
+            onClick={() => {
+              dismiss(false);
+              show("Your bag");
+            }}
+          >
+            Saved bag · {money(total)} · Open bag
+          </button>
+        )}
+        <div className="heading">
+          <h2>
+            {browsing
+              ? kind || groups[group] || "The collection"
+              : "The collection"}{" "}
+            <sup>{list.length}</sup>
+          </h2>
+          <div className="tools">
+            <button
+              className="layout"
+              aria-label="Change grid density"
+              aria-pressed={compact === true}
+              onClick={() => setCompact(compact !== true)}
+            >
+              {compact === true ? (
+                <Grid2X2 size={18} />
+              ) : (
+                <LayoutGrid size={18} />
+              )}
+            </button>
+            <button
+              aria-label="Filters"
+              className="filters"
+              onClick={() => show("Filters")}
+            >
+              <SlidersHorizontal size={17} /> Filters
+              {kind || size || stockOnly ? " •" : ""}
+            </button>
+            <div className="sort">
+              <ArrowDownUp size={16} />
+              <select
+                aria-label="Sort"
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+              >
+                <option value="">Sort by</option>
+                <option value="1">Price ↑</option>
+                <option value="-1">Price ↓</option>
+              </select>
+              <ChevronDown className="chev" size={14} />
+            </div>
+          </div>
+        </div>
+        <div className="bar">
+          {groups.map((g, i) => (
+            <button
+              key={g}
+              aria-pressed={group === i}
+              className={group === i ? "active" : ""}
+              onClick={() => {
+                if (browsing) selectCollection(i, "");
+                else {
+                  setGroup(i);
+                  clearFilters();
+                }
+              }}
+            >
+              {g}
+            </button>
+          ))}
+        </div>
+        {(query || kind || size || stockOnly) && (
+          <button className="reset" onClick={clearFilters}>
+            {[query, kind, size, stockOnly ? "In stock" : ""]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            <X size={15} />
+          </button>
+        )}
+        {!panel && err && <p role="alert">{err}</p>}
+        <div className={compact === true ? "grid compact" : "grid"}>
+          {list.slice(0, limit).map((p, i) => (
+            <article key={p.id}>
+              <button onClick={() => detail(p)}>
+                <div className="frame">
+                  <img
+                    loading={i < 4 ? "eager" : "lazy"}
+                    src={p.image}
+                    alt={p.name}
+                  />
+                  {p.gallery?.length > 0 && (
+                    <img
+                      className="alternate"
+                      loading="lazy"
+                      src={p.gallery[0]}
+                      alt=""
+                    />
+                  )}
+                  {p.sample && <span className="sample">Sample</span>}
+                </div>
+                <div className="meta">
+                  {p.fabric ? "Fabric" : "Ready-made"}
+                  {p.color ? " · " + p.color : ""}
+                </div>
+                <h3>{productTitle(p)}</h3>
+                {!!p.reviews?.length && (
+                  <small>
+                    ★{" "}
+                    {(
+                      p.reviews.reduce((s, r) => s + r.stars, 0) /
+                      p.reviews.length
+                    ).toFixed(1)}{" "}
+                    ({p.reviews.length})
+                  </small>
+                )}
+                <div className="price">
+                  {money(p.price)}
+                  {p.fabric && <small> / metre</small>}
+                  {!options(p).some((o) => available(p, o)) && (
+                    <small> · Unavailable</small>
+                  )}
+                </div>
+              </button>
+              {heart(p)}
+              <button
+                className="fast"
+                disabled={
+                  offline ||
+                  config.paused ||
+                  !options(p).some((o) => available(p, o))
+                }
+                onClick={() => {
+                  setItem(p.id);
+                  show("Quick add");
+                }}
+              >
+                <span>{p.fabric ? "Choose length" : "Choose size"}</span>
+                <Plus size={16} />
+              </button>
+            </article>
+          ))}
+        </div>
+        {list.length > limit && (
+          <div className="load">
+            <small>
+              Showing {limit} of {list.length} pieces
+            </small>
+            <button onClick={() => setLimit((n) => n + 16)}>
+              Show more <Plus size={16} />
+            </button>
+          </div>
+        )}
+        {!list.length && loaded && (
+          <p>
+            {products.length ? (
+              <button onClick={() => shop()}>
+                No matches. View all pieces →
+              </button>
+            ) : (
+              "The collection is being updated. Please check back soon."
+            )}
+          </p>
+        )}
+      </main>
+      {!browsing && !!pieces.length && (
+        <Campaign banners={config.banners} shop={shop} />
+      )}
+      {config.story && (
+        <section className="ourHouse">
+          <small>{config.brand}</small>
+          <h2>Our story</h2>
+          <p>{config.story}</p>
+          <button onClick={() => show("Contact us")}>Contact us →</button>
+        </section>
+      )}
+      <div className="service">
+        <button onClick={() => show("Buying guide")}>
+          <Scissors />
+          Fabric cut lengths
+        </button>
+        <button onClick={() => show("Buying guide")}>
+          <Ruler />
+          Choosing your size
+        </button>
+        <button onClick={() => show("Delivery & returns")}>
+          <Truck />
+          Delivery & returns
+        </button>
+      </div>
+      {recent.some(product) && (
+        <section className="recent">
+          <h2>Recently viewed</h2>
+          <div>
+            {recent
+              .map(product)
+              .filter(Boolean)
+              .map((it) => (
+                <button key={it.id} onClick={() => detail(it)}>
+                  <img loading="lazy" src={it.image} alt="" />
+                  {productTitle(it)}
+                </button>
+              ))}
+          </div>
+        </section>
+      )}
+      <footer>
+        <div>
+          <h3>{config.brand}</h3>
+          <ShopContact config={config} />
+          {config.location && (
+            <p>
+              <MapPin size={16} />
+              {config.location}
+            </p>
+          )}
+          <p>{config?.contact}</p>
+        </div>
+        <div>
+          <strong>Shop</strong>
+          {nav}
+        </div>
+        <div>
+          <strong>Customer care</strong>
+          <a className="care-link" href="/shop/?info=contact">
+            Contact us
+          </a>
+          <a className="care-link" href="/shop/?info=policies">
+            Policies &amp; privacy
+          </a>
+          {["Buying guide", "Delivery & returns", "Track order"].map((t) => (
+            <button key={t} onClick={() => show(t)}>
+              {t}
+            </button>
+          ))}
+          <button
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          >
+            Back to top ↑
+          </button>
+        </div>
+      </footer>
+      {panel && (
+        <div
+          className={
+            "overlay " +
+            ([
+              "Details",
+              "Checkout",
+              "My account",
+              "Order confirmed",
+              "Order status",
+            ].includes(panel)
+              ? "pageLayer"
+              : "")
+          }
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !busy) show("");
+          }}
+        >
+          <div
+            data-view={panel}
+            className={"drawer " + (panel === "Details" ? "detail" : "")}
+            role="dialog"
+            aria-modal="true"
+            aria-label={panel}
+          >
+            <div className="row">
+              {[
+                "Details",
+                "Checkout",
+                "My account",
+                "Order confirmed",
+                "Order status",
+              ].includes(panel) && (
+                <button
+                  className="returnShop"
+                  onClick={() => show("")}
+                  disabled={busy}
+                >
+                  ← <span>{config.brand}</span>
+                </button>
+              )}
+              <h2>{panel === "Details" ? "Product details" : panel}</h2>
+              <button
+                aria-label="Close"
+                disabled={busy}
+                onClick={() => show("")}
+              >
+                <X />
+              </button>
+            </div>
+            {panel === "My account" && (
+              <Account
+                config={config}
+                show={show}
+                key={uid || "guest"}
+                {...{ account, track, detail }}
+              />
+            )}
+            {panel === "Buying guide" && (
+              <>
+                <h3>Fabric by the metre</h3>
+                <p>
+                  Select a cut length on the product page. Two cuts of 2 metres
+                  means two separate pieces. Check the fabric width and your
+                  pattern with your tailor before ordering.
+                </p>
+                <h3>Ready-made garments</h3>
+                <p>
+                  Compare the measurements in each garment’s size guide with a
+                  similar piece that fits you well. If measurements are missing,
+                  contact the shop before ordering.
+                </p>
+                <p>{config?.contact}</p>
+              </>
+            )}
+            {panel === "Delivery & returns" && (
+              <>
+                <h3>Delivery</h3>
+                <p className="prose">
+                  {config?.policies ||
+                    "This is a private preview. No items are shipped."}
+                </p>
+                {(online || !!config.pins.length || !!config.shipping) && (
+                  <>
+                    <p>Shipping per order · {money(config.shipping)}</p>
+                    <input
+                      aria-label="Check PIN code"
+                      placeholder="6-digit PIN code"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pin}
+                      onChange={(e) => setPin(e.target.value)}
+                    />
+                    <Delivery config={config} pin={pin} />
+                  </>
+                )}
+                <p>{config?.contact}</p>
+              </>
+            )}
+            {panel === "Track order" && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  track(e.target.elements.ref.value.trim());
+                }}
+              >
+                <p>Enter the order ID from your confirmation.</p>
+                <input
+                  name="ref"
+                  aria-label="Order ID"
+                  required
+                  defaultValue={last.id || ""}
+                  pattern="[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
+                />
+                <button className="primary">Check status</button>
+              </form>
+            )}
+            {panel === "Menu" && (
+              <div className="menu">
+                {nav}
+                <button onClick={() => show("Saved")}>Saved pieces</button>
+              </div>
+            )}
+            {panel === "Contact us" && (
+              <>
+                <h3>{config.brand}</h3>
+                <p>{config.location}</p>
+                <ShopContact config={config} />
+                <p className="prose">
+                  {config.contact
+                    ? config.contact
+                        .replace(
+                          config.supportEmail ||
+                            /^[\w.+-]+@[\w.-]+\.[a-zA-Z]+$/,
+                          "",
+                        )
+                        .replace(config.phone || /^\d{10}$/, "")
+                        .replace(/^[\s·,|]+|[\s·,|]+$/g, "")
+                    : !config.phone &&
+                      !config.supportEmail &&
+                      "Customer support will be available when we open."}
+                </p>
+                <button
+                  className="more"
+                  onClick={() => show("Delivery & returns")}
+                >
+                  View shop policies
+                </button>
+              </>
+            )}
+            {panel === "Our story" && <p className="prose">{config.story}</p>}
+            {panel === "Search" && (
+              <input
+                type="search"
+                aria-label="Search collection"
+                autoFocus
+                placeholder="Search fabrics and garments"
+                value={query}
+                onChange={(e) => {
+                  setGroup(0);
+                  setQuery(e.target.value);
+                }}
+              />
+            )}
+            {["Search", "Saved"].includes(panel) &&
+              (panel === "Saved"
+                ? products.filter((p) => likes.includes(p.id))
+                : matches
+              ).map((p) => (
+                <div className="line" key={p.id}>
+                  <img src={p.image} alt="" loading="lazy" />
+                  <button onClick={() => detail(p)}>
+                    {p.name} · {money(p.price)}
+                    {p.fabric ? " / m" : ""}
+                  </button>
+                  {heart(p)}
+                </div>
+              ))}
+            {panel === "Saved" && !visibleLikes.length && (
+              <p>Tap a heart to save a piece.</p>
+            )}
+            {panel === "Search" && !matches.length && <p>No matches found.</p>}
+
+            {panel === "Filters" && (
+              <>
+                {products.some((p) => p.kind) && (
+                  <>
+                    <h3>Product type</h3>
+                    <select
+                      className="kind"
+                      aria-label="Product type"
+                      value={kind}
+                      onChange={(e) => {
+                        setKind(e.target.value);
+                        setSize("");
+                      }}
+                    >
+                      <option value="">All types</option>
+                      {[
+                        ...new Set(
+                          products
+                            .filter(
+                              (p) => !group || group === (p.fabric ? 1 : 2),
+                            )
+                            .map((p) => p.kind)
+                            .filter(Boolean),
+                        ),
+                      ]
+                        .sort()
+                        .map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                    </select>
+                  </>
+                )}
+                <h3>Garment size</h3>
+                <div className="bar">
+                  {[
+                    ...new Set(
+                      products
+                        .filter((p) => !p.fabric)
+                        .flatMap((p) => p.options),
+                    ),
+                  ].map((k) => (
+                    <button
+                      key={k}
+                      className={size === k ? "active" : ""}
+                      onClick={() => {
+                        if (products.some((p) => p.kind === kind && p.fabric))
+                          setKind("");
+                        setSize(size === k ? "" : k);
+                        if (group === 1) setGroup(0);
+                      }}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={stockOnly}
+                    onChange={(e) => setStockOnly(e.target.checked)}
+                  />
+                  In stock only
+                </label>
+                <button className="primary" onClick={() => show("")}>
+                  Show {list.length} pieces
+                </button>
+                <button className="more" onClick={clearFilters}>
+                  Reset filters
+                </button>
+              </>
+            )}
+            {panel === "Quick add" && p && (
+              <div className="instant">
+                <img alt="" src={p.image} />
+                <h3>{productTitle(p)}</h3>
+                <p>{p.fabric ? "Fabric by the metre" : "Ready-made"}</p>
+                {options(p).map((o) => (
+                  <button
+                    className="fast"
+                    key={o}
+                    disabled={!available(p, o)}
+                    onClick={() => {
+                      adjust(p.id, o, 1);
+                      show("Your bag");
+                    }}
+                  >
+                    {o}
+                    {p.fabric ? " m" : ""} · {money(p.price * units(p, o))}
+                    <Plus size={17} />
+                  </button>
+                ))}
+                <button className="more" onClick={() => detail(p)}>
+                  View product
+                </button>
+              </div>
+            )}
+            {panel === "Details" && !p && (
+              <p>This item is no longer available.</p>
+            )}
+            {panel === "Details" && p && (
+              <>
+                <ProductDetails
+                  key={p.id}
+                  account={account}
+                  {...{
+                    p,
+                    config,
+                    photo,
+                    zoom,
+                    setZoom,
+                    setPhoto,
+                    opt,
+                    setOption,
+                    available,
+                    remaining,
+                    adjust,
+                    show,
+                    heart,
+                    pin,
+                    setPin,
+                    quick: () => {
+                      if (!config.features?.guestCheckout && !uid) {
+                        adjust(p.id, opt, 1);
+                        show("My account");
+                        return;
+                      }
+                      buy({ id: p.id, option: opt, qty: 1 });
+                      show("Checkout");
+                      setQuote(
+                        JSON.stringify([
+                          config.shipping,
+                          config.version,
+                          [[p.id, opt, 1, p.price]],
+                        ]),
+                      );
+                    },
+                    offline,
+                    setCopied,
+                    copied,
+                    setError,
+                  }}
+                />
+                {config.features?.compare && (
+                  <section className="compareZone">
+                    <button
+                      className="outline"
+                      disabled={
+                        compare.filter(product).length >= 3 &&
+                        !compare.includes(p.id)
+                      }
+                      onClick={() =>
+                        choose(
+                          compare.includes(p.id)
+                            ? compare.filter((x) => x !== p.id)
+                            : [...compare.filter(product), p.id],
+                        )
+                      }
+                    >
+                      {compare.includes(p.id)
+                        ? "Remove from comparison"
+                        : "Compare"}
+                    </button>
+                    <CompareTray {...{ compare, product, choose, detail }} />
+                  </section>
+                )}
+                <section className="related recommendations">
+                  <h3>Similar products</h3>
+                  {products
+                    .filter((x) => x.id !== p.id && x.fabric === p.fabric)
+                    .sort(
+                      (a, b) =>
+                        Number(b.kind === p.kind) - Number(a.kind === p.kind),
+                    )
+                    .slice(0, 4)
+                    .map((x) => (
+                      <button key={x.id} onClick={() => detail(x)}>
+                        <img alt="" loading="lazy" src={x.image} />
+                        {productTitle(x)} · {money(x.price)}
+                      </button>
+                    ))}
+                </section>
+              </>
+            )}
+            {["Your bag", "Checkout"].includes(panel) && (
+              <Bag
+                key={panel}
+                {...{ account, deal, setDeal: setOffer, subtotal }}
+                {...{
+                  panel,
+                  direct,
+                  lines,
+                  product,
+                  adjust,
+                  available,
+                  cost,
+                  lost,
+                  shortage,
+                  config,
+                  total,
+                  show,
+                  shop,
+                  submit,
+                  online,
+                  busy,
+                  pin,
+                  setPin,
+                  offline,
+                  changed,
+                }}
+                removeLost={() => setBag(lines)}
+              />
+            )}
+            {panel === "Order status" && receipt && (
+              <>
+                <h3>
+                  {{
+                    "cod-review": hi
+                      ? "फ़ोन सत्यापन बाकी है"
+                      : "Awaiting phone confirmation",
+                    "cod-due": "Cash on delivery",
+                    "test-paid": "Test payment confirmed",
+                    pending: "Awaiting payment confirmation",
+                    paid: "Payment received",
+                    failed: "Payment could not be started",
+                    expired: "Payment link expired",
+                    cancelled: "Order cancelled",
+                    refunded: "Refund completed",
+                    refunding: "Refund in progress",
+                    "refund-review": "Refund under review",
+                    "refund-failed": "Contact us about your refund",
+                    packed: "Packed",
+                    shipped: "Shipped",
+                    delivered: "Delivered",
+                  }[receipt.status] || receipt.status}{" "}
+                  · {money(receipt.total)}
+                </h3>
+                <h4>{receipt.brand || config.brand}</h4>
+                <p>Order {receipt.id}</p>
+                {receipt.date && (
+                  <p>
+                    {new Date(receipt.date).toLocaleString(
+                      hi ? "hi-IN" : "en-IN",
+                      {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      },
+                    )}
+                  </p>
+                )}
+                {receipt.items?.map((l, i) => (
+                  <div className="line" key={i}>
+                    {l.name} · {l.option}
+                    {l.variant === "roll" ? " m" : ""} × {l.qty}
+                    {Number.isFinite(l.amount) && (
+                      <strong>{money(l.amount)}</strong>
+                    )}
+                  </div>
+                ))}
+                {!!receipt.discount && (
+                  <p>
+                    {receipt.coupon} − {money(receipt.discount)}
+                  </p>
+                )}
+                {Number.isFinite(receipt.shipping) && (
+                  <p>Delivery · {money(receipt.shipping)}</p>
+                )}
+                {[
+                  "test-paid",
+                  "cod-review",
+                  "cod-due",
+                  "paid",
+                  "packed",
+                  "shipped",
+                  "delivered",
+                ].includes(receipt.status) && (
+                  <ol className="progressTrack">
+                    {["Order placed", "Packed", "Shipped", "Delivered"].map(
+                      (v, i) => (
+                        <li
+                          key={v}
+                          className={
+                            i <=
+                            Math.max(
+                              0,
+                              ["", "packed", "shipped", "delivered"].indexOf(
+                                receipt.status,
+                              ),
+                            )
+                              ? "complete"
+                              : ""
+                          }
+                        >
+                          {v}
+                        </li>
+                      ),
+                    )}
+                  </ol>
+                )}
+                <p>{receipt.tracking}</p>
+                {receipt.items && <Invoice o={receipt} />}
+                <p>{config.contact}</p>
+                {receipt.items && (
+                  <button className="more" onClick={() => window.print()}>
+                    Print order summary
+                  </button>
+                )}
+                {receipt.status === "pending" && receipt.processing && (
+                  <p>
+                    We’re confirming the payment link. Stay on this page or save
+                    your order ID. Please wait before placing another order.
+                  </p>
+                )}
+                {receipt.status === "pending" &&
+                  last.id === receipt.id &&
+                  (receipt.paymentUrl || last.url)?.startsWith("https://") && (
+                    <a
+                      className="continue"
+                      href={receipt.paymentUrl || last.url}
+                    >
+                      Continue to Razorpay →
+                    </a>
+                  )}
+                <button className="primary" onClick={() => track(receipt.id)}>
+                  Refresh status
+                </button>
+              </>
+            )}
+            {panel === "Order confirmed" && (
+              <>
+                <CheckCircle className="successMark" />
+                <h2>{online ? "COD order received" : "Order confirmed"}</h2>
+                <h3>
+                  {online
+                    ? hi
+                      ? "फ़ोन सत्यापन बाकी है"
+                      : "Awaiting phone confirmation"
+                    : "Test order"}{" "}
+                  · {money(receipt.total)}
+                </h3>
+                <p>{receipt.id}</p>
+                {receipt.cod && <p>Cash on delivery</p>}No money was charged.
+                <button className="outline" onClick={() => track(receipt.id)}>
+                  Track order
+                </button>
+                <button className="primary" onClick={() => shop()}>
+                  Back to shop
+                </button>
+              </>
+            )}
+            {err && <p role="alert">{err}</p>}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);

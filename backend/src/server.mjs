@@ -1,0 +1,253 @@
+import { startAutomation } from "./services/automation.mjs";
+import { metrics } from "./services/operations.mjs";
+import { startMaintenance } from "./services/maintenance.mjs";
+import { discovery, metadata } from "./services/discovery.mjs";
+import { gzipSync } from "node:zlib";
+const assets = new Map();
+import { drain } from "./services/push.mjs";
+import { cleanMailbox } from "./services/recovery.mjs";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { db, owner } from "./db.mjs";
+import { frontend, permit } from "./paths.mjs";
+import { origin, mode, port, online } from "./config.mjs";
+import { check } from "./validation.mjs";
+import { assertEnvironment } from "./launch.mjs";
+import { dispatch, sync, refund } from "./services/orders.mjs";
+import { admin } from "./routes/admin.mjs";
+import { storefront } from "./routes/storefront.mjs";
+
+const [action, id, key, value] = process.argv.slice(2);
+if (online && action)
+  throw Error("Use the authenticated dashboard for gateway mode.");
+// assertEnvironment(db, mode);
+if (action === "orders")
+  console.dir(
+    db
+      .prepare("SELECT * FROM orders")
+      .all()
+      .map((r) => ({ ...r, details: JSON.parse(r.details) })),
+    { depth: null },
+  );
+else if (action === "refund") refund(id);
+else if (action === "stock") {
+  if (id) {
+    check(
+      Number.isSafeInteger(+value * (key === "roll" ? 2 : 1)) && +value >= 0,
+    );
+    check(
+      db
+        .prepare("UPDATE stock SET qty=? WHERE sku=? AND variant=?")
+        .run(+value, id, key).changes,
+    );
+  }
+  console.table(db.prepare("SELECT * FROM stock").all());
+} else {
+  const files = new Map(
+    [
+      "shop.webmanifest",
+      "manager.webmanifest",
+      "sw.js",
+      "shop192.png",
+      "shop512.png",
+      "manager192.png",
+      "manager512.png",
+      "offline.html",
+      "mobile.css",
+      "index.html",
+      "app.js",
+      "scanner.js",
+      "style.css",
+      "admin.css",
+      "admin.js",
+      "fonts.css",
+      "mark.svg",
+      "dm-sans.woff2",
+      "display.woff2",
+      "display-italic.woff2",
+      "lora.woff2",
+      "italic.woff2",
+    ].map((name) => ["/" + name, name]),
+  );
+  files.set("/", "index.html");
+  files.set("/shop/", "index.html");
+  files.set("/admin/", "admin.html");
+  startAutomation();
+  files.set("/admin", "admin.html");
+  if (online) {
+    db.exec("UPDATE messages SET delivery='review' WHERE delivery='sending'");
+    db.prepare(
+      "UPDATE orders SET status='packed' WHERE status='submitting'",
+    ).run();
+    const tick = () =>
+      Promise.all([dispatch(), sync()]).catch(() =>
+        console.error("Reconciliation failed"),
+      );
+    tick();
+    setInterval(tick, 30000).unref();
+  }
+
+  const server = createServer(
+    { requestTimeout: 60000, headersTimeout: 15000, keepAliveTimeout: 5000 },
+    async (req, res) => {
+      metrics.requests++;
+      res.once("finish", () => {
+        if (res.statusCode >= 500) {
+          metrics.failures++;
+          metrics.latest = new Date().toISOString();
+        }
+      });
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+      );
+      res.setHeader(
+        "Permissions-Policy",
+        "camera=(self), microphone=(), geolocation=(), payment=()",
+      );
+      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Type", "application/json");
+      if (
+        mode !== "live" ||
+        req.url.startsWith("/api/") ||
+        req.url.startsWith("/admin")
+      )
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      const send = (data) => res.end(JSON.stringify(data));
+      try {
+        if (!["GET", "HEAD", "POST"].includes(req.method)) {
+          res.statusCode = 405;
+          return res.end();
+        }
+        if (
+          req.method === "POST" &&
+          !req.url.startsWith("/api/admin/") &&
+          ![
+            "/api/member",
+            "/api/coupon",
+            "/api/orders",
+            "/webhooks/razorpay",
+          ].includes(req.url)
+        ) {
+          res.statusCode = 405;
+          return res.end();
+        }
+        const local = ["127.0.0.1:" + port, "localhost:" + port].includes(
+          req.headers.host,
+        );
+        if (
+          !origin &&
+          !online &&
+          (!local || req.headers["tailscale-user-login"])
+        ) {
+          const conf = JSON.parse(readFileSync(permit, "utf8"));
+          check(
+            owner() &&
+              conf.until > Date.now() &&
+              conf.login &&
+              conf.login === req.headers["tailscale-user-login"] &&
+              conf.host === req.headers.host,
+          );
+          req.phoneOrigin = "https://" + conf.host;
+        } else {
+          check(origin ? req.headers.host === new URL(origin).host : local);
+        }
+
+        if (discovery(req, res)) return;
+        if (req.url.startsWith("/api/admin/"))
+          return await admin(req, res, send);
+        if (
+          req.url === "/health" ||
+          ["/api/", "/webhooks/", "/photos/"].some((prefix) =>
+            req.url.startsWith(prefix),
+          )
+        )
+          return await storefront(req, res, send);
+        if (process.env.API_ONLY === "1") {
+          res.statusCode = 404;
+          return res.end();
+        }
+        const f = files.get(req.url.split("?")[0]);
+        if (
+          mode !== "live" ||
+          f === "admin.html" ||
+          req.url.startsWith("/api/")
+        )
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        if (!f) {
+          res.writeHead(404);
+          return res.end();
+        }
+        const compress =
+          /\.(css|js)$/.test(f) &&
+          /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+        const key = f + (compress ? ".gz" : "");
+        if (!assets.has(key)) {
+          const input = readFileSync(join(frontend, f));
+          assets.set(key, compress ? gzipSync(input) : input);
+        }
+        const bytes =
+          f === "index.html"
+            ? metadata(assets.get(key), req.url)
+            : assets.get(key);
+        if (compress) res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Vary", "Accept-Encoding");
+        res.setHeader(
+          "Content-Type",
+          {
+            html: "text/html; charset=utf-8",
+            js: "text/javascript",
+            css: "text/css",
+
+            woff2: "font/woff2",
+            svg: "image/svg+xml",
+            png: "image/png",
+            webmanifest: "application/manifest+json",
+          }[f.split(".").pop()],
+        );
+        res.end(bytes);
+      } catch (e) {
+        const operational =
+          e.code?.startsWith("ERR_SQLITE") ||
+          (e.code === "ENOENT" && req.url === "/");
+        if (operational) console.error("Store request unavailable", e.code);
+        res.statusCode = operational ? 503 : 400;
+        send({
+          error: e.message?.startsWith("Admin: ")
+            ? e.message.slice(7)
+            : /^(Check |Test payment|Stock changed)/.test(e.message)
+              ? e.message
+              : "Unable to process request.",
+        });
+      }
+    },
+  );
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.once(signal, () =>
+      server.close(() => {
+        process.exitCode = 0;
+      }),
+    );
+  setInterval(
+    () => drain().catch(() => console.error("Push queue unavailable")),
+    5000,
+  ).unref();
+  setInterval(() => {
+    try {
+      cleanMailbox();
+    } catch {
+      console.error("Mailbox unavailable");
+    }
+  }, 60000).unref();
+  server.on("listening", startMaintenance);
+  server.listen(port, "0.0.0.0", () =>
+    console.log(
+      "Shop listening at http://127.0.0.1:" + (process.env.PORT || 4174),
+    ),
+  );
+}

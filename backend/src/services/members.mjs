@@ -1,0 +1,454 @@
+import { photoFromDataURL, removePhoto } from "./media.mjs";
+import { request, points } from "./operations.mjs";
+import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
+import { db, transaction } from "../db.mjs";
+import { origin, mode } from "../config.mjs";
+import { requireValue as need } from "../validation.mjs";
+import { hash, validPassword, record } from "./access.mjs";
+import { encodeKey, verifiedStep } from "./totp.mjs";
+import { products } from "./catalog.mjs";
+const sessions = new Map(),
+  attempts = new Map();
+const cookieName = (team) => (team ? "lkb_staff" : "lkb_shop");
+function token(req, team) {
+  return req.headers.cookie
+    ?.split(/; */)
+    .find((v) => v.startsWith(cookieName(team) + "="))
+    ?.split("=")[1];
+}
+export function endCustomerSessions(id) {
+  for (const [token, s] of sessions)
+    if (!s.team && s.id === id) sessions.delete(token);
+}
+function session(req, team) {
+  const id = token(req, team),
+    v = sessions.get(id);
+  if (!v || v.expires < Date.now() || v.team !== team) return null;
+  return db
+    .prepare("SELECT id,username,role FROM members WHERE id=?")
+    .get(v.id);
+}
+export const customer = (req) => session(req, false)?.id || null;
+function setCookie(req, res, team, value) {
+  const seconds = team ? 14400 : 604800;
+  res.setHeader(
+    "Set-Cookie",
+    cookieName(team) +
+      "=" +
+      value +
+      "; Path=/api/; HttpOnly; SameSite=Lax; Max-Age=" +
+      (value ? seconds : 0) +
+      (origin || req.phoneOrigin ? "; Secure" : ""),
+  );
+  return Date.now() + seconds * 1000;
+}
+function text(s, max, optional = false) {
+  need(
+    typeof s === "string" && s.length <= max && (optional || s.trim()),
+    "Check the form fields.",
+  );
+  return s.trim();
+}
+function username(s) {
+  const u = text(s, 36).toLowerCase();
+  need(
+    /^[a-z0-9][a-z0-9_.-]{2,35}$/.test(u),
+    "Use 3–36 letters, digits, dots, underscores or dashes.",
+  );
+  return u;
+}
+export async function credentials(input, role) {
+  const name = username(input.username);
+  validPassword(input.password);
+  const salt = "v2:" + randomUUID(),
+    digest = await hash(input.password, salt);
+  return { name, salt, digest, role };
+}
+export function create({ name, salt, digest, role }) {
+  need(["customer", "stock", "dispatch"].includes(role), "Choose a role.");
+  const secret =
+    role !== "customer" && mode === "live" ? randomBytes(20) : null;
+  const result = db
+    .prepare(
+      "INSERT OR IGNORE INTO members(id,username,salt,digest,role,secret) VALUES(?,?,?,?,?,?)",
+    )
+    .run(randomUUID(), name, salt, digest, role, secret);
+  need(result.changes, "That username is taken.");
+  return secret ? encodeKey(secret) : null;
+}
+export function revoke(id) {
+  need(
+    db.prepare("DELETE FROM members WHERE id=? AND role!='customer'").run(id)
+      .changes,
+    "Staff account not found.",
+  );
+  for (const [token, s] of sessions) if (s.id === id) sessions.delete(token);
+}
+export function signCustomer(req, res, email, subject) {
+  const user = transaction(() => {
+    let u = db
+      .prepare(
+        "SELECT m.id,m.username,m.role FROM members m JOIN verified_emails e ON e.member=m.id WHERE e.email=? AND m.role='customer'",
+      )
+      .get(email);
+    if (subject) {
+      const binding = db
+        .prepare("SELECT member FROM google_identity WHERE subject=?")
+        .get(subject);
+      need(!binding || binding.member === u?.id, "Sign in with email instead.");
+    }
+    if (!u) {
+      u = {
+        id: randomUUID(),
+        username: "buyer-" + randomUUID().slice(0, 12),
+        role: "customer",
+      };
+      db.prepare(
+        "INSERT INTO members(id,username,role,salt,digest) VALUES(?,?,?,?,?)",
+      ).run(u.id, u.username, u.role, "v2:" + randomUUID(), randomBytes(64));
+      db.prepare("INSERT INTO verified_emails VALUES(?,?,?)").run(
+        u.id,
+        email,
+        new Date().toISOString(),
+      );
+    }
+    if (subject) {
+      db.prepare("INSERT OR IGNORE INTO google_identity VALUES(?,?)").run(
+        subject,
+        u.id,
+      );
+      need(
+        db
+          .prepare("SELECT member FROM google_identity WHERE subject=?")
+          .get(subject)?.member === u.id,
+        "Sign in with email instead.",
+      );
+    }
+    return u;
+  });
+  return establish(req, res, user, false);
+}
+function establish(req, res, u, team) {
+  for (const [k, v] of sessions)
+    if (v.expires <= Date.now()) sessions.delete(k);
+  sessions.delete(token(req, team));
+  const key = randomUUID();
+  sessions.set(key, {
+    team,
+    id: u.id,
+    expires: setCookie(req, res, team, key),
+  });
+  if (team) record("Staff signed in", u.username);
+  return { id: u.id, username: u.username, role: u.role };
+}
+let active = 0;
+export async function identity(req, res, data, team = false) {
+  const { action } = data;
+  if (action === "logout") {
+    sessions.delete(token(req, team));
+    setCookie(req, res, team, "");
+    return null;
+  }
+  if (action !== "login" && action !== "register") return session(req, team);
+  const name = username(data.username);
+  validPassword(data.password);
+  const now = Date.now();
+  for (const [key, a] of attempts) if (a.until < now) attempts.delete(key);
+  const a = attempts.get(name) || { count: 0, until: now + 60000 };
+  need(
+    active < 2 && attempts.size < 1000 && a.count < 6,
+    "Please wait before trying again.",
+  );
+  a.count++;
+  attempts.set(name, a);
+  active++;
+  try {
+    if (action === "register") {
+      need(!team, "Owner creates staff accounts.");
+      const ref = data.referral
+        ? db
+            .prepare(
+              "SELECT id FROM members WHERE role='customer' AND username=?",
+            )
+            .get(username(data.referral))
+        : null;
+      if (data.referral) need(ref, "Check referral username.");
+      const info = await credentials(data, "customer");
+      transaction(() => {
+        create(info);
+        if (ref)
+          db.prepare(
+            "INSERT INTO referrals SELECT id,? FROM members WHERE username=?",
+          ).run(ref.id, info.name);
+      });
+    }
+    const read = () =>
+      db.prepare("SELECT * FROM members WHERE username=?").get(name);
+    const u = read();
+    const digest = await hash(data.password, u?.salt || "v2:missing");
+    need(
+      u &&
+        u.id === read()?.id &&
+        u.salt === read()?.salt &&
+        timingSafeEqual(digest, u.digest) &&
+        team === (u.role !== "customer"),
+      "Check username and password.",
+    );
+    if (team && mode === "live") {
+      const step = u.secret && verifiedStep(u.secret, data.code, u.step);
+      need(
+        step != null &&
+          db
+            .prepare("UPDATE members SET step=? WHERE id=? AND step<?")
+            .run(step, u.id, step).changes,
+        "Enter a fresh authenticator code.",
+      );
+    }
+    attempts.delete(name);
+    return establish(req, res, u, team);
+  } finally {
+    active--;
+  }
+}
+export function memberData(user, input) {
+  if (!user) {
+    need(["session", "logout"].includes(input.action), "Sign in again.");
+    return { user: null };
+  }
+  const { action, id } = input,
+    uid = user.id;
+  if (action === "cartMail") {
+    need(
+      input.accountId === uid && typeof input.enabled === "boolean",
+      "Check account.",
+    );
+    if (input.enabled) {
+      const v = db
+        .prepare("SELECT email FROM verified_emails WHERE member=?")
+        .get(uid);
+      need(v, "Verify your email first.");
+      db.prepare(
+        "INSERT OR IGNORE INTO cart_consent(member,email,lang,since) VALUES(?,?,?,unixepoch())",
+      ).run(uid, v.email, input.lang === "hi" ? "hi" : "en");
+    } else db.prepare("DELETE FROM cart_consent WHERE member=?").run(uid);
+  }
+  if (action === "cart") {
+    need(
+      uid === input.accountId &&
+        Array.isArray(input.items) &&
+        input.items.length <= 100,
+      "Check bag.",
+    );
+    const items = input.items.map(({ id, qty, option }) => {
+      need(
+        typeof id === "string" &&
+          typeof option === "string" &&
+          Number.isInteger(qty) &&
+          qty > 0 &&
+          qty < 100,
+        "Check bag.",
+      );
+      return { id, qty, option };
+    });
+    if (items.length)
+      db.prepare("INSERT OR REPLACE INTO carts VALUES(?,?,unixepoch())").run(
+        uid,
+        JSON.stringify(items),
+      );
+    else db.prepare("DELETE FROM carts WHERE member=?").run(uid);
+  }
+  if (action === "wishlist") {
+    need(
+      input.accountId === uid &&
+        typeof input.saved === "boolean" &&
+        typeof id === "string",
+      "Sign in again.",
+    );
+    if (input.saved) {
+      need(
+        db
+          .prepare(
+            "SELECT 1 FROM inventory WHERE id=? AND json_extract(data,'$.active')=1",
+          )
+          .get(id),
+        "This item is no longer available.",
+      );
+      db.prepare("INSERT OR IGNORE INTO wishlist VALUES(?,?)").run(uid, id);
+    } else
+      db.prepare("DELETE FROM wishlist WHERE member=? AND sku=?").run(uid, id);
+  } else if (action === "request") request(uid, input);
+  else if (action === "address") {
+    const value = {};
+    for (const key of [
+      "name",
+      "phone",
+      "address",
+      "pin",
+      "city",
+      "state",
+      "email",
+    ])
+      value[key] = text(
+        input[key] ?? "",
+        150,
+        ["city", "state", "email"].includes(key),
+      );
+    need(
+      /^[6-9]\d{9}$/.test(value.phone) && /^[1-9]\d{5}$/.test(value.pin),
+      "Check mobile and PIN.",
+    );
+    need(
+      db.prepare("SELECT count(*) n FROM addresses WHERE member=?").get(uid).n <
+        10,
+      "Remove an address first.",
+    );
+    db.prepare("INSERT INTO addresses VALUES(?,?,?)").run(
+      randomUUID(),
+      uid,
+      JSON.stringify(value),
+    );
+  } else if (action === "removeAddress")
+    db.prepare("DELETE FROM addresses WHERE member=? AND id=?").run(uid, id);
+  else if (action === "watch") {
+    const p = products().find((p) => p.id === id && p.active);
+    need(p?.options.includes(input.option), "Choose a listed size or length.");
+    db.prepare("INSERT OR IGNORE INTO watches VALUES(?,?,?)").run(
+      uid,
+      id,
+      input.option,
+    );
+  } else if (action === "unwatch")
+    db.prepare(
+      "DELETE FROM watches WHERE member=? AND sku=? AND variant=?",
+    ).run(uid, id, input.option);
+  else if (action === "review") {
+    const { stars, body } = input;
+    need(
+      Number.isInteger(stars) && stars >= 1 && stars <= 5,
+      "Choose a rating.",
+    );
+    const found = db
+      .prepare(
+        "SELECT 1 FROM orders o,json_each(o.details,'$.lines') l WHERE o.status='delivered' AND json_extract(o.details,'$.member')=? AND json_extract(l.value,'$.id')=?",
+      )
+      .get(uid, id);
+    need(found, "Reviews are for delivered purchases.");
+    transaction(() => {
+      const prior = db
+        .prepare("SELECT photo FROM review_media WHERE member=? AND sku=?")
+        .get(uid, id);
+      if (prior) {
+        removePhoto(prior.photo);
+        db.prepare("DELETE FROM review_media WHERE member=? AND sku=?").run(
+          uid,
+          id,
+        );
+      }
+      if (input.photo)
+        db.prepare("INSERT INTO review_media VALUES(?,?,?)").run(
+          uid,
+          id,
+          photoFromDataURL(input.photo),
+        );
+      db.prepare("INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?)").run(
+        uid,
+        id,
+        stars,
+        text(body, 800),
+        "pending",
+        new Date().toISOString(),
+      );
+    });
+  }
+  return {
+    cartMail: !!db
+      .prepare("SELECT 1 FROM cart_consent WHERE member=?")
+      .get(uid),
+    savedCart: JSON.parse(
+      db
+        .prepare(
+          "SELECT items FROM carts WHERE member=? AND touched BETWEEN unixepoch()-2592000 AND unixepoch()-1800",
+        )
+        .get(uid)?.items || "[]",
+    ),
+    likes: db
+      .prepare("SELECT sku FROM wishlist WHERE member=?")
+      .all(uid)
+      .map((v) => v.sku),
+    points: points(uid),
+    user: {
+      ...user,
+      email:
+        db.prepare("SELECT email FROM verified_emails WHERE member=?").get(uid)
+          ?.email || "",
+    },
+    addresses: db
+      .prepare("SELECT * FROM addresses WHERE member=? ORDER BY rowid DESC")
+      .all(uid)
+      .map((r) => ({ ...JSON.parse(r.data), id: r.id })),
+    watches: db
+      .prepare("SELECT sku id,variant option FROM watches WHERE member=?")
+      .all(uid),
+    reviews: db
+      .prepare("SELECT sku,stars,body,status,at FROM reviews WHERE member=?")
+      .all(uid),
+    orders: db
+      .prepare(
+        "SELECT * FROM orders WHERE json_extract(details,'$.member')=? ORDER BY rowid DESC",
+      )
+      .all(uid)
+      .map((r) => {
+        const {
+          date,
+          total,
+          lines,
+          mode,
+          cod,
+          invoice,
+          shipping,
+          discount,
+          brand,
+        } = JSON.parse(r.details);
+        return {
+          id: r.id,
+          mode,
+          cod,
+          invoice,
+          shipping,
+          discount,
+          brand,
+          cases: db
+            .prepare(
+              "SELECT kind,state,note,size,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='pickup') pickup,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='refund') payout FROM cases WHERE oid=? ORDER BY rowid DESC",
+            )
+            .all(r.id),
+          status: r.status,
+          date,
+          total,
+          lines: lines.map(
+            ({ id, name, qty, option, price, units, variant }) => ({
+              price,
+              units,
+              variant,
+              id,
+              name,
+              qty,
+              option,
+            }),
+          ),
+        };
+      }),
+  };
+}
+export function published() {
+  const result = new Map();
+  for (const r of db
+    .prepare(
+      "SELECT sku,stars,body,at,photo FROM reviews LEFT JOIN review_media USING(member,sku) WHERE status='approved' ORDER BY at DESC",
+    )
+    .all()) {
+    if (!result.has(r.sku)) result.set(r.sku, []);
+    result.get(r.sku).push(r);
+  }
+  return result;
+}

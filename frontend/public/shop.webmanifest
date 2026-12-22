@@ -1,0 +1,22 @@
+{
+  "name": "Linen Khadi Bhandar",
+  "short_name": "LKB Shop",
+  "id": "/shop/",
+  "start_url": "/shop/",
+  "scope": "/shop/",
+  "display": "standalone",
+  "background_color": "#fffcf7",
+  "theme_color": "#803b29",
+  "icons": [
+    {
+      "src": "/shop192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/shop512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

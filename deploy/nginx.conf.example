@@ -1,0 +1,60 @@
+# Install in the nginx http context after provisioning the certificate.
+limit_req_zone $binary_remote_addr zone=checkout:10m rate=5r/m;
+limit_req_zone $binary_remote_addr zone=shop:10m rate=15r/s;
+limit_req_zone $binary_remote_addr zone=signin:10m rate=6r/m;
+server {
+ listen 80;
+ server_name shop.example.com;
+ location /.well-known/acme-challenge/ { root /var/www/html; }
+ location / { return 301 https://shop.example.com$request_uri; }
+}
+server {
+ listen 443 ssl;
+ server_name shop.example.com;
+ ssl_certificate /etc/letsencrypt/live/shop.example.com/fullchain.pem;
+ ssl_certificate_key /etc/letsencrypt/live/shop.example.com/privkey.pem;
+ ssl_protocols TLSv1.2 TLSv1.3;
+ client_max_body_size 32k;
+ client_body_timeout 30s;
+ proxy_read_timeout 75s;
+ server_tokens off;
+ access_log off;
+ add_header Strict-Transport-Security "max-age=86400" always;
+ proxy_set_header Host $host;
+ proxy_set_header X-Forwarded-Proto https;
+ limit_req_status 429;
+ # While piloting, lkb-pilot.conf limits access to your private network.
+ # Only signed payment callbacks need an unrestricted public route.
+ location = /webhooks/razorpay {
+  client_max_body_size 256k;
+  limit_req zone=shop burst=30 nodelay;
+  proxy_pass http://127.0.0.1:4174;
+ }
+ location = /api/admin/login {
+  include /etc/nginx/lkb-admin.conf;
+  limit_req zone=signin burst=5 nodelay;
+  proxy_pass http://127.0.0.1:4174;
+ }
+ location = /api/member {
+  include /etc/nginx/lkb-pilot.conf;
+  client_max_body_size 4m;
+  limit_req zone=shop burst=10 nodelay;
+  proxy_pass http://127.0.0.1:4174;
+ }
+ location = /api/orders {
+  include /etc/nginx/lkb-pilot.conf;
+  limit_req zone=checkout burst=3 nodelay;
+  proxy_pass http://127.0.0.1:4174;
+ }
+ location ~ ^/(admin($|[./])|api/admin/) {
+  include /etc/nginx/lkb-admin.conf;
+  client_max_body_size 17m;
+  limit_req zone=shop burst=30 nodelay;
+  proxy_pass http://127.0.0.1:4174;
+ }
+ location / {
+  include /etc/nginx/lkb-pilot.conf;
+  limit_req zone=shop burst=60 nodelay;
+  proxy_pass http://127.0.0.1:4174;
+ }
+}

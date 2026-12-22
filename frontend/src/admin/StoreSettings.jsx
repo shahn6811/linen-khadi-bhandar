@@ -1,0 +1,231 @@
+import { hi } from "../shared/words.js";
+import { useState } from "react";
+import { ImagePlus, Save } from "lucide-react";
+import { prepareImage } from "./image.js";
+
+export function StoreSettings({ item, run, busy, dirty }) {
+  const [form, setForm] = useState({ ...item, pins: item.pins.join(", ") });
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState("");
+  const change = (patch) => {
+    dirty.current = true;
+    setForm((prev) => ({ ...prev, ...patch }));
+  };
+  const update = (i, patch) => {
+    dirty.current = true;
+    setForm((prev) => ({
+      ...prev,
+      banners: prev.banners.map((b, index) =>
+        i === index ? { ...b, ...patch } : b,
+      ),
+    }));
+  };
+  async function upload(file, i) {
+    if (!file) return;
+    setReading(true);
+    setError("");
+    try {
+      update(i, { image: await prepareImage(file) });
+    } catch {
+      setError("Choose a JPG, PNG or WebP file under 20 MB.");
+    } finally {
+      setReading(false);
+    }
+  }
+  const field = (key, label, max, rows = 0, required = false) => {
+    const Tag = rows ? "textarea" : "input";
+    return (
+      <label>
+        {label}
+        <Tag
+          rows={rows || undefined}
+          value={form[key] ?? ""}
+          maxLength={max}
+          required={required}
+          onChange={(e) => change({ [key]: e.target.value })}
+        />
+      </label>
+    );
+  };
+  function submit(event) {
+    event.preventDefault();
+    run("settings", {
+      ...form,
+      shipping: Number(form.shipping),
+      pins: form.pins.split(/[,\s]+/).filter(Boolean),
+    });
+  }
+  return (
+    <form className="settings" onSubmit={submit}>
+      <p>
+        Save to publish changes to the shop. Open pages refresh automatically.
+      </p>
+      <h3>Shop details</h3>
+      {field("brand", "Shop name", 40, 0, true)}
+      {field("location", "Shop location", 180)}
+      {field("mapUrl", hi ? "Google Maps लिंक" : "Google Maps listing URL", 600)}
+      {field("phone", hi ? "दुकान का फ़ोन" : "Public shop phone", 24)}
+      {field("supportEmail", hi ? "सहायता ईमेल" : "Support email", 180)}
+      <fieldset>
+        <legend>{hi ? "दुकान की सुविधाएँ" : "Shopping features"}</legend>
+        {Object.entries({
+          compare: ["Compare products", "उत्पाद तुलना"],
+          coupons: ["Allow coupons", "कूपन"],
+          guestCheckout: ["Guest checkout", "बिना लॉगिन खरीदारी"],
+          showMap: ["Google Maps link", "नक्शा"],
+          emailLogin: ["Email sign-in codes", "ईमेल कोड"],
+          googleLogin: ["Google sign-in", "Google से लॉगिन"],
+          courierEstimate: ["Courier estimates", "डिलीवरी अनुमान"],
+        }).map(([k, l]) => (
+          <label className="toggle" key={k}>
+            <input
+              type="checkbox"
+              checked={!!form.features?.[k]}
+              onChange={(e) =>
+                change({
+                  features: { ...form.features, [k]: e.target.checked },
+                })
+              }
+            />
+            {l[hi ? 1 : 0]}
+          </label>
+        ))}
+        {!item.googleReady && (
+          <small>
+            {hi
+              ? "Google सेटअप बाकी है"
+              : "Google sign-in needs provider configuration."}
+          </small>
+        )}
+      </fieldset>
+      {field("contact", "Customer care contact", 180, 0, item.mode === "live")}
+      {field("announcement", "Announcement", 100)}
+      {field("story", "Our story", 2000, 4, true)}
+      {field("whatsapp", "WhatsApp number (91 + 10 digits)", 12)}
+      {field("hindiStory", "हमारी कहानी", 2000, 3)}
+      {field("hindiPolicies", "डिलीवरी और वापसी की शर्तें", 6000, 4)}
+      <h3>Home page</h3>
+      <p>
+        Choose a landscape photo with the subject on the right. Check the crop
+        on your phone.
+      </p>
+      {form.banners.map((banner, i) => (
+        <details key={i}>
+          <summary>
+            Banner {i + 1} · {banner.title}
+          </summary>
+          {banner.preview && banner.image && (
+            <small>Preview photo · Replace or remove before launch.</small>
+          )}
+          {banner.image && (
+            <img
+              className="landscape"
+              src={banner.image}
+              alt={"Banner " + (i + 1)}
+            />
+          )}
+          <div className="picture-actions">
+            <label className="upload">
+              <ImagePlus />
+              {banner.image ? "Change photo" : "Add photo"}
+              <input
+                type="file"
+                aria-label={"Banner " + (i + 1) + " photo"}
+                accept="image/jpeg,image/png,image/webp"
+                disabled={reading || busy}
+                onChange={(e) => {
+                  upload(e.target.files[0], i);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {banner.image && (
+              <button
+                type="button"
+                disabled={reading || busy}
+                onClick={() => update(i, { image: "" })}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          {[
+            ["caption", "Collection label", 55],
+            ["title", "Headline", 42],
+            ["emphasis", "Italic phrase in headline", 42],
+            ["description", "Short description", 130],
+            ["button", "Button text", 30],
+          ].map(([key, label, max]) => (
+            <label key={key}>
+              {label}
+              <input
+                required={key !== "emphasis"}
+                maxLength={max}
+                value={banner[key]}
+                onChange={(e) => update(i, { [key]: e.target.value })}
+              />
+            </label>
+          ))}
+          <label>
+            Button opens
+            <select
+              value={banner.target}
+              onChange={(e) => update(i, { target: Number(e.target.value) })}
+            >
+              <option value="0">All pieces</option>
+              <option value="1">Fabrics</option>
+              <option value="2">Ready-made</option>
+            </select>
+          </label>
+        </details>
+      ))}
+      <h3>Delivery &amp; checkout</h3>
+      <p>
+        Delivery fees and PIN codes are saved separately for preview, test and
+        live stores.
+      </p>
+      <label>
+        Shipping per order (₹)
+        <input
+          type="number"
+          min="0"
+          max="100000"
+          required
+          value={form.shipping}
+          onChange={(e) => change({ shipping: e.target.value })}
+        />
+      </label>
+      {field("pins", "Delivery PIN codes", 80000, 2, item.mode !== "demo")}
+      <small>
+        Separate codes with commas. Leave blank to allow any valid PIN in
+        preview.
+      </small>
+      {field(
+        "policies",
+        "Delivery, returns & privacy policies",
+        6000,
+        6,
+        item.mode === "live",
+      )}
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={form.paused}
+          onChange={(e) => change({ paused: e.target.checked })}
+        />
+        Pause checkout
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <div className="save">
+        <button className="primary wide" disabled={busy || reading}>
+          <Save />
+          {reading
+            ? "Preparing photo…"
+            : busy
+              ? "Publishing…"
+              : "Save store settings"}
+        </button>
+      </div>
+    </form>
+  );
+}
