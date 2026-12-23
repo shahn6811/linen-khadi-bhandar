@@ -189,6 +189,8 @@ export async function manage(input, authorized) {
   } else if (action === "removeExpense")
     await db.prepare("DELETE FROM expenses WHERE id=?").run(id);
   else if (action === "bulk") await bulk(rows, false);
+  else if (action === "clearBackupError")
+    await db.prepare("DELETE FROM runtime WHERE key='backupError'").run();
   else if (action === "counterSale") await recordCounterSale(input, "owner");
   else if (action === "staff") {
     need(["stock", "dispatch"].includes(input.role), "Choose a role.");

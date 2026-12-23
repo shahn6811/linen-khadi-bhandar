@@ -129,3 +129,18 @@ test("counterSale deducts stock atomically, records walk-in revenue, rejects sta
     /Not enough stock/,
   );
 });
+
+test("dashboard health diagnostics report exact /health 503 causes and clearBackupError resets stale warning", async () => {
+  await db
+    .prepare("INSERT OR REPLACE INTO runtime VALUES('backupError',?)")
+    .run(new Date().toISOString());
+  const before = (await dashboard()).health;
+  assert.equal(before.backupError, true);
+  assert.equal(typeof before.pushFailed, "number");
+  assert.equal(typeof before.emailFailed, "number");
+  assert.equal(typeof before.ownerDevices, "number");
+
+  await manage({ action: "clearBackupError" }, async () => true);
+  const after = (await dashboard()).health;
+  assert.equal(after.backupError, false);
+});

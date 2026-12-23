@@ -84,8 +84,19 @@ export async function operations() {
       jobs: await db.prepare("SELECT kind,state,ref FROM service_jobs WHERE cid=?").all(c.id),
     });
   }
+  const health = {
+    backupError: !!(await db.prepare("SELECT 1 FROM runtime WHERE key='backupError'").get()),
+    pushFailed: (await db.prepare("SELECT count(*) n FROM push_jobs WHERE attempts>=5").get()).n,
+    emailFailed: (await db.prepare("SELECT count(*) n FROM emails WHERE sent=0 AND attempts>=10").get()).n,
+    refundStuck: (await db.prepare("SELECT count(*) n FROM orders WHERE status IN ('refund-review','refund-failed')").get()).n,
+    shipmentReview: (await db.prepare("SELECT count(*) n FROM orders WHERE status='packed' AND json_extract(details,'$.shipment.review')=1").get()).n,
+    stalePending: (await db.prepare("SELECT count(*) n FROM orders WHERE status='pending' AND unixepoch(json_extract(details,'$.date'))<unixepoch()-3600").get()).n,
+    ownerDevices: (await db.prepare("SELECT count(*) n FROM subscriptions WHERE audience='owner'").get()).n,
+    nativePush: process.env.LKB_NATIVE_PUSH === "yes",
+  };
   return {
     policy: await policy(),
+    health,
     abandoned: (await db.prepare("SELECT count(*) n FROM carts WHERE touched BETWEEN unixepoch()-2592000 AND unixepoch()-1800").get()).n,
     waReview: await db.prepare("SELECT oid,state FROM messages WHERE delivery='review' ORDER BY rowid DESC LIMIT 50").all(),
     waPending: (await db.prepare("SELECT count(*) n FROM messages WHERE delivery IN ('queued','review')").get()).n,
