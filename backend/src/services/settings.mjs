@@ -200,11 +200,21 @@ export async function saveSpotlight({ version, ids }) {
     );
   });
 }
+export const phoneLoginReady = () =>
+  mode === "demo" ||
+  !!(
+    (process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE_ID) ||
+    (process.env.WA_OTP_TEMPLATE &&
+      process.env.WA_TOKEN &&
+      process.env.WA_PHONE_ID &&
+      /^v[0-9]+[.]0$/.test(process.env.WA_VERSION || ""))
+  );
 export async function customerSettings(visible = []) {
   const { spotlight, ...config } = await settings();
   const active = new Set(visible.map((p) => p.id));
   return {
     ...config,
+    phoneLoginReady: phoneLoginReady(),
     whatsappAlerts:
       mode === "live" &&
       process.env.ENABLE_WHATSAPP === "yes" &&

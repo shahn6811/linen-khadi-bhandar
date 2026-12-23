@@ -1,8 +1,8 @@
 import { courierEstimate } from "../integrations/providers.mjs";
 const quotes = new Map();
 import { google } from "../services/google.mjs";
-import { emailAccess } from "../services/recovery.mjs";
-import { signCustomer } from "../services/members.mjs";
+import { emailAccess, phoneAccess } from "../services/recovery.mjs";
+import { signCustomer, signCustomerByPhone } from "../services/members.mjs";
 import { push, disconnect } from "../services/push.mjs";
 import {
   identity,
@@ -15,7 +15,7 @@ import { discount } from "../services/management.mjs";
 import { db, revision } from "../db.mjs";
 import { mode, origin, online } from "../config.mjs";
 import { check } from "../validation.mjs";
-import { settings, customerSettings } from "../services/settings.mjs";
+import { settings, customerSettings, phoneLoginReady } from "../services/settings.mjs";
 import { signedEvent } from "../integrations/providers.mjs";
 import { storefrontProducts } from "../services/catalog.mjs";
 import { lookup, sync, order, payment } from "../services/orders.mjs";
@@ -164,6 +164,20 @@ export async function storefront(req, res, send) {
     const data = JSON.parse(raw);
     if (data.action !== "review") check(raw.length <= 16000);
     if (req.url === "/api/member") {
+      if (["phoneOtpStart", "phoneOtpFinish"].includes(data.action)) {
+        check(
+          phoneLoginReady() && !(await customer(req)),
+          "Phone OTP sign-in is unavailable right now.",
+        );
+        const value = await phoneAccess(data);
+        return send(
+          data.action === "phoneOtpStart"
+            ? value
+            : await memberData(await signCustomerByPhone(req, res, value), {
+                action: "session",
+              }),
+        );
+      }
       if (["otpStart", "otpFinish"].includes(data.action)) {
         check(
           (await settings()).features.emailLogin && !(await customer(req)),

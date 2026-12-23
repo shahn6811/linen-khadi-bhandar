@@ -388,3 +388,179 @@ export async function emailAccess(input) {
   await verifyCode(key, email, input.code);
   return email;
 }
+
+function normalizePhone(raw) {
+  const digits = String(raw || "").replace(/[\s()-]/g, "");
+  const clean = digits.startsWith("+91")
+    ? digits.slice(3)
+    : digits.length === 12 && digits.startsWith("91")
+      ? digits.slice(2)
+      : digits;
+  need(
+    /^[6-9]\d{9}$/.test(clean),
+    "Enter a valid 10-digit Indian mobile number.",
+  );
+  return clean;
+}
+
+async function deliverPhone(challenge, code, hi) {
+  const phone = challenge.email;
+  const text = hi
+    ? "आपका लॉगिन कोड " +
+      code +
+      " है। यह 10 मिनट तक मान्य है। इसे किसी से साझा न करें।"
+    : "Your Linen Khadi Bhandar sign-in code is " +
+      code +
+      ". It expires in 10 minutes. Do not share it.";
+  if (demo) {
+    need(outbox, "Mailbox unavailable.");
+    cleanMailbox();
+    challenge.file = join(outbox, "lkb-" + challenge.id + ".txt");
+    writeFileSync(
+      challenge.file,
+      ["Private demo • No SMS sent", "+91" + phone, "Your sign-in code", text].join(
+        "\n",
+      ),
+      { mode: 0o600, flag: "wx" },
+    );
+    return;
+  }
+  const {
+    MSG91_AUTH_KEY,
+    MSG91_OTP_TEMPLATE_ID,
+    WA_OTP_TEMPLATE,
+    WA_TOKEN,
+    WA_PHONE_ID,
+    WA_VERSION,
+    TEST_PHONE,
+  } = process.env;
+  if (mode === "test") {
+    const allowed = String(TEST_PHONE || "")
+      .replace(/\D/g, "")
+      .slice(-10);
+    need(
+      allowed && phone === allowed,
+      "Test mode only sends OTP codes to TEST_PHONE.",
+    );
+  }
+  if (MSG91_AUTH_KEY && MSG91_OTP_TEMPLATE_ID) {
+    const r = await fetch("https://control.msg91.com/api/v5/otp", {
+      method: "POST",
+      headers: {
+        authkey: MSG91_AUTH_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        template_id: MSG91_OTP_TEMPLATE_ID,
+        mobile: "91" + phone,
+        otp: code,
+        otp_expiry: 10,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || body.type === "error") throw Error("SMS delivery failed");
+    return;
+  }
+  if (
+    WA_OTP_TEMPLATE &&
+    WA_TOKEN &&
+    WA_PHONE_ID &&
+    /^v[0-9]+[.]0$/.test(WA_VERSION || "")
+  ) {
+    const r = await fetch(
+      `https://graph.facebook.com/${WA_VERSION}/${WA_PHONE_ID}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + WA_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: "91" + phone,
+          type: "template",
+          template: {
+            name: WA_OTP_TEMPLATE,
+            language: { code: hi ? "hi" : "en_US" },
+            components: [
+              { type: "body", parameters: [{ type: "text", text: code }] },
+              {
+                type: "button",
+                sub_type: "url",
+                index: "0",
+                parameters: [{ type: "text", text: code }],
+              },
+            ],
+          },
+        }),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body.messages?.[0]?.id)
+      throw Error("WhatsApp OTP delivery failed");
+    return;
+  }
+  need(false, "Phone OTP is not configured yet. Use email code instead.");
+}
+
+export async function phoneAccess(input) {
+  await purge();
+  const phone = normalizePhone(input.phone),
+    key = "phone:" + phone;
+  if (input.action === "phoneOtpStart") {
+    need(
+      (await allow("sms_all", 60, 0)) && (await allow(key, 6, 30000)),
+      "Wait 30 seconds before requesting another code.",
+    );
+    await discard(key);
+    const id = randomUUID(),
+      pin = String(randomInt(100000, 1000000));
+    const entry = {
+      id,
+      email: phone,
+      purpose: "phone_signin",
+      digest: await digest(id, pin),
+      failures: 0,
+      until: Date.now() + ttl,
+      file: null,
+    };
+    await db
+      .prepare("INSERT OR REPLACE INTO otp_challenges VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        key,
+        entry.id,
+        entry.email,
+        entry.purpose,
+        entry.digest,
+        0,
+        entry.until,
+        0,
+        null,
+        null,
+      );
+    try {
+      await deliverPhone(entry, pin, input.lang === "hi");
+      await db
+        .prepare("UPDATE otp_challenges SET ready=1,file=? WHERE key=? AND id=?")
+        .run(entry.file || null, key, entry.id);
+    } catch (err) {
+      const cur = await db
+        .prepare("SELECT id FROM otp_challenges WHERE key=?")
+        .get(key);
+      if (cur?.id === entry.id) await discard(key);
+      need(
+        false,
+        err?.message?.includes("TEST_PHONE") ||
+          err?.message?.includes("not configured")
+          ? err.message
+          : "SMS service unavailable. Try email code instead.",
+      );
+    }
+    return { ok: true, preview: demo };
+  }
+  need(input.action === "phoneOtpFinish", invalid);
+  await verifyCode(key, phone, input.code);
+  return phone;
+}

@@ -166,11 +166,16 @@ export async function order({
         (mode === "demo" ||
           (process.env.ENABLE_COD === "yes" &&
             member &&
-            await db
+            ((await db
               .prepare(
                 "SELECT 1 FROM verified_emails WHERE member=? AND lower(email)=lower(?)",
               )
-              .get(member, email))) &&
+              .get(member, email)) ||
+              (await db
+                .prepare(
+                  "SELECT 1 FROM verified_phones WHERE member=? AND phone=?",
+                )
+                .get(member, phone))))) &&
           total <= rules.limit &&
           rules.limit > 0 &&
           (pickup || !rules.pins.length || rules.pins.includes(pin)),

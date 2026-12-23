@@ -104,6 +104,32 @@ export async function signCustomer(req, res, email, subject) {
   });
   return await establish(req, res, user, false);
 }
+export async function signCustomerByPhone(req, res, phone) {
+  const user = await transaction(async () => {
+    let u = await db
+      .prepare(
+        "SELECT m.id,m.username,m.role FROM members m JOIN verified_phones p ON p.member=m.id WHERE p.phone=? AND m.role='customer'",
+      )
+      .get(phone);
+    if (!u) {
+      u = {
+        id: randomUUID(),
+        username: "buyer-" + randomUUID().slice(0, 12),
+        role: "customer",
+      };
+      await db
+        .prepare(
+          "INSERT INTO members(id,username,salt,digest,role) VALUES(?,?,?,?,?)",
+        )
+        .run(u.id, u.username, "v3:" + randomUUID(), randomBytes(64), u.role);
+      await db
+        .prepare("INSERT INTO verified_phones VALUES(?,?,?)")
+        .run(u.id, phone, new Date().toISOString());
+    }
+    return u;
+  });
+  return await establish(req, res, user, false);
+}
 async function establish(req, res, u, team) {
   await db.prepare("DELETE FROM sessions WHERE expires<=?").run(Date.now());
   const old = token(req, team);
@@ -222,11 +248,22 @@ export async function memberData(user, input) {
         "DELETE FROM referrals WHERE member=?",
         "DELETE FROM google_identity WHERE member=?",
         "DELETE FROM verified_emails WHERE member=?",
+        "DELETE FROM verified_phones WHERE member=?",
+        "DELETE FROM profiles WHERE member=?",
         "DELETE FROM members WHERE id=? AND role='customer'",
       ])
         await db.prepare(q).run(uid);
     });
     return { user: null, deleted: true };
+  }
+  if (action === "profile") {
+    need(input.accountId === uid, "Check account.");
+    const name = text(input.name, 80);
+    await db
+      .prepare(
+        "INSERT INTO profiles(member,name) VALUES(?,?) ON CONFLICT(member) DO UPDATE SET name=excluded.name",
+      )
+      .run(uid, name);
   }
   if (action === "cartMail") {
     need(
@@ -389,9 +426,15 @@ export async function memberData(user, input) {
     points: await points(uid),
     user: {
       ...user,
+      name:
+        (await db.prepare("SELECT name FROM profiles WHERE member=?").get(uid))
+          ?.name || "",
       email:
         (await db.prepare("SELECT email FROM verified_emails WHERE member=?").get(uid))
           ?.email || "",
+      phone:
+        (await db.prepare("SELECT phone FROM verified_phones WHERE member=?").get(uid))
+          ?.phone || "",
     },
     addresses: (await db
       .prepare("SELECT * FROM addresses WHERE member=? ORDER BY rowid DESC")
