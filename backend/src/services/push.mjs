@@ -138,6 +138,13 @@ export async function drain(
         }
         await db.prepare("DELETE FROM push_jobs WHERE id=?").run(id);
       } catch (e) {
+        console.error(
+          "Push delivery failed",
+          j.event,
+          j.attempts + 1,
+          e.statusCode || "",
+          e.message || "",
+        );
         if ([404, 410].includes(e.statusCode))
           await db.prepare("DELETE FROM subscriptions WHERE id=?").run(j.sub);
         else

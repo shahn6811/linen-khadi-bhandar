@@ -32,7 +32,8 @@ async function request(path, body) {
 }
 function validate(ticket) {
   if (ticket?.status === "ok") return;
-  const e = Error("Push delivery failed");
+  const code = ticket?.details?.error || ticket?.message || "unknown";
+  const e = Error("Push delivery failed: " + code);
   if (ticket?.details?.error === "DeviceNotRegistered") e.statusCode = 410;
   throw e;
 }
