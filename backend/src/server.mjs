@@ -9,7 +9,8 @@ import { cleanMailbox } from "./services/recovery.mjs";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { db, owner } from "./db.mjs";
+import { randomUUID } from "node:crypto";
+import { db, client, owner } from "./db.mjs";
 import { frontend, permit } from "./paths.mjs";
 import { origin, mode, port, online } from "./config.mjs";
 import { check } from "./validation.mjs";
@@ -96,10 +97,21 @@ else if (action === "stock") {
     { requestTimeout: 60000, headersTimeout: 15000, keepAliveTimeout: 5000 },
     async (req, res) => {
       metrics.requests++;
+      const requestId = randomUUID();
+      res.setHeader("x-request-id", requestId);
       res.once("finish", () => {
         if (res.statusCode >= 500) {
           metrics.failures++;
           metrics.latest = new Date().toISOString();
+          console.error(
+            JSON.stringify({
+              level: "error",
+              requestId,
+              method: req.method,
+              path: req.url.split("?")[0],
+              status: res.statusCode,
+            }),
+          );
         }
       });
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -218,8 +230,18 @@ else if (action === "stock") {
         const operational =
           e.code?.startsWith("ERR_SQLITE") ||
           e.code?.startsWith("SQLITE_") ||
-          (e.code === "ENOENT" && req.url === "/");
-        if (operational) console.error("Store request unavailable", e.code);
+          (e.code === "ENOENT" &&
+            !req.url.startsWith("/api/") &&
+            !req.url.startsWith("/photos/"));
+        if (operational)
+          console.error(
+            JSON.stringify({
+              level: "error",
+              requestId,
+              code: e.code,
+              path: req.url.split("?")[0],
+            }),
+          );
         res.statusCode = operational ? 503 : 400;
         send({
           error: e.message?.startsWith("Admin: ")
@@ -232,11 +254,16 @@ else if (action === "stock") {
     },
   );
   for (const signal of ["SIGINT", "SIGTERM"])
-    process.once(signal, () =>
+    process.once(signal, () => {
+      const timer = setTimeout(() => process.exit(0), 10000);
+      timer.unref();
       server.close(() => {
-        process.exitCode = 0;
-      }),
-    );
+        Promise.resolve(client.close?.()).finally(() => {
+          clearTimeout(timer);
+          process.exitCode = 0;
+        });
+      });
+    });
   setInterval(
     () => drain().catch(() => console.error("Push queue unavailable")),
     5000,

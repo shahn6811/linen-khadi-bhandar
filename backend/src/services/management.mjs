@@ -123,7 +123,10 @@ export async function manage(input, authorized) {
       expires,
     );
   } else if (action === "removeCoupon")
-    await db.prepare("DELETE FROM promotions WHERE code=?").run(code);
+    await transaction(async () => {
+      await db.prepare("DELETE FROM promotions WHERE code=?").run(code);
+      await db.prepare("DELETE FROM schedules WHERE code=?").run(code);
+    });
   else if (action === "expense") {
     need(
       typeof label === "string" &&

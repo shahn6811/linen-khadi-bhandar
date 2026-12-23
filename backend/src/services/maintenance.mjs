@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 const run = promisify(execFile);
 let running = false;
 export async function daily() {
-  if (database === ":memory:" || running) return;
+  if (process.env.TURSO_DATABASE_URL || database === ":memory:" || running)
+    return;
   await db.exec("DELETE FROM carts WHERE touched<unixepoch()-2592000");
   const previous = (await db
     .prepare("SELECT value FROM runtime WHERE key='lastBackup'")

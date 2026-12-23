@@ -26,13 +26,24 @@ const outbox =
   (process.env.LKB_TEST_MAILBOX ||
     (database !== ":memory:" && join(dirname(database), "preview-mail")));
 if (outbox) validateLocation(outbox);
-const oneTimeKey = randomBytes(32);
 const ttl = 10 * 60000,
   windowMs = 60 * 60000;
-const throttles = new Map(),
-  pending = new Map();
-function digest(id, value) {
-  return createHmac("sha256", oneTimeKey)
+async function otpKey() {
+  let row = await db
+    .prepare("SELECT value FROM runtime WHERE key='otpKey'")
+    .get();
+  if (!row) {
+    await db
+      .prepare("INSERT OR IGNORE INTO runtime VALUES('otpKey',?)")
+      .run(randomBytes(32).toString("base64"));
+    row = await db
+      .prepare("SELECT value FROM runtime WHERE key='otpKey'")
+      .get();
+  }
+  return Buffer.from(row.value, "base64");
+}
+async function digest(id, value) {
+  return createHmac("sha256", await otpKey())
     .update(id + "|" + value)
     .digest();
 }
@@ -40,22 +51,32 @@ export async function verifiedEmail(id) {
   return (await db.prepare("SELECT email FROM verified_emails WHERE member=?").get(id))
     ?.email;
 }
-function discard(key) {
-  const c = pending.get(key);
+async function discard(key) {
+  const c = await db
+    .prepare("SELECT file FROM otp_challenges WHERE key=?")
+    .get(key);
   if (c?.file) {
     try {
       unlinkSync(c.file);
     } catch {}
   }
-  pending.delete(key);
+  await db.prepare("DELETE FROM otp_challenges WHERE key=?").run(key);
 }
-function purge() {
-  for (const [k, c] of pending) if (c.until <= Date.now()) discard(k);
-  for (const [k, c] of throttles)
-    if (c.until <= Date.now()) throttles.delete(k);
+async function purge() {
+  const now = Date.now();
+  const expired = await db
+    .prepare("SELECT file FROM otp_challenges WHERE until<=? AND file IS NOT NULL")
+    .all(now);
+  for (const c of expired) {
+    try {
+      unlinkSync(c.file);
+    } catch {}
+  }
+  await db.prepare("DELETE FROM otp_challenges WHERE until<=?").run(now);
+  await db.prepare("DELETE FROM rate_limits WHERE until<=?").run(now);
 }
-export function cleanMailbox() {
-  purge();
+export async function cleanMailbox() {
+  await purge();
   if (!outbox) return;
   mkdirSync(outbox, { recursive: true, mode: 0o700 });
   for (const f of readdirSync(outbox)) {
@@ -66,14 +87,21 @@ export function cleanMailbox() {
     } catch {}
   }
 }
-function allow(key, max, delay) {
-  const now = Date.now(),
-    v = throttles.get(key) || { until: now + windowMs, count: 0, last: 0 };
-  if (v.count >= max || now - v.last < delay || throttles.size >= 5000)
-    return false;
-  v.last = now;
-  v.count++;
-  throttles.set(key, v);
+async function allow(key, max, delay) {
+  const now = Date.now();
+  const v = await db
+    .prepare("SELECT count,last,until FROM rate_limits WHERE key=?")
+    .get(key);
+  if (!v || v.until <= now) {
+    await db
+      .prepare("INSERT OR REPLACE INTO rate_limits VALUES(?,?,?,?)")
+      .run(key, 1, now, now + windowMs);
+    return true;
+  }
+  if (v.count >= max || now - v.last < delay) return false;
+  await db
+    .prepare("UPDATE rate_limits SET count=count+1,last=? WHERE key=?")
+    .run(now, key);
   return true;
 }
 async function deliver(challenge, code, hi) {
@@ -112,10 +140,12 @@ async function deliver(challenge, code, hi) {
   }
   const { RESEND_API_KEY, MAIL_FROM, TEST_EMAIL } = process.env;
   need(
-    RESEND_API_KEY &&
-      MAIL_FROM &&
-      (mode !== "test" || challenge.email === TEST_EMAIL?.trim().toLowerCase()),
+    RESEND_API_KEY && MAIL_FROM,
     "Mailbox unavailable.",
+  );
+  need(
+    mode !== "test" || challenge.email === TEST_EMAIL?.trim().toLowerCase(),
+    "Test mode only sends codes to TEST_EMAIL.",
   );
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -135,18 +165,25 @@ async function deliver(challenge, code, hi) {
   if (!r.ok || !(await r.json()).id) throw Error("Delivery failed");
 }
 const invalid = "Incorrect or expired code. Request another code.";
-function verifyCode(key, email, code) {
-  const entry = pending.get(key);
+async function verifyCode(key, email, code) {
+  const entry = await db
+    .prepare("SELECT * FROM otp_challenges WHERE key=?")
+    .get(key);
   need(entry && entry.until > Date.now() && entry.ready, invalid);
+  const expected = await digest(entry.id, code);
   if (
     typeof code !== "string" ||
     entry.email !== email ||
-    !timingSafeEqual(entry.digest, digest(entry.id, code))
+    !timingSafeEqual(entry.digest, expected)
   ) {
-    if (++entry.failures >= 5) discard(key);
+    if (entry.failures + 1 >= 5) await discard(key);
+    else
+      await db
+        .prepare("UPDATE otp_challenges SET failures=failures+1 WHERE key=?")
+        .run(key);
     need(false, invalid);
   }
-  discard(key);
+  await discard(key);
   return entry;
 }
 const findByName = async (name) =>
@@ -158,7 +195,7 @@ const findById = async (id) =>
     .prepare("SELECT * FROM members WHERE role='customer' AND id=?")
     .get(id);
 export async function recovery(uid, input) {
-  purge();
+  await purge();
   const { action, code, password } = input;
   const verify = action === "verifyStart" || action === "verifyFinish";
   need(
@@ -182,9 +219,9 @@ export async function recovery(uid, input) {
   const result = { ok: true, preview: demo };
   if (action.endsWith("Start")) {
     const limited =
-      !allow("all", 120, 0) ||
-      !allow(purpose + ":" + (verify ? uid : name), 6, 30000) ||
-      !allow(purpose + ":" + email, 6, 30000);
+      !(await allow("all", 120, 0)) ||
+      !(await allow(purpose + ":" + (verify ? uid : name), 6, 30000)) ||
+      !(await allow(purpose + ":" + email, 6, 30000));
     if (verify) {
       need(!limited, "Wait 30 seconds before requesting another code.");
       validPassword(password);
@@ -201,32 +238,59 @@ export async function recovery(uid, input) {
       );
     } else if (limited || !user || (await verifiedEmail(user.id)) !== email)
       return result;
-    discard(key);
+    await discard(key);
     const pin = String(randomInt(10000000, 100000000)),
       id = randomUUID();
     const entry = {
       id,
       email,
       purpose,
-      digest: digest(id, pin),
+      digest: await digest(id, pin),
       failures: 0,
       until: Date.now() + ttl,
       salt: user.salt,
+      file: null,
     };
-    pending.set(key, entry);
+    await db
+      .prepare("INSERT OR REPLACE INTO otp_challenges VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        key,
+        entry.id,
+        entry.email,
+        entry.purpose,
+        entry.digest,
+        0,
+        entry.until,
+        0,
+        entry.salt,
+        null,
+      );
     const send = deliver(entry, pin, input.lang === "hi")
-      .then(() => {
-        entry.ready = true;
-      })
-      .catch(() => {
-        if (pending.get(key) === entry) discard(key);
-        if (verify) need(false, "Mailbox unavailable.");
+      .then(() =>
+        db
+          .prepare(
+            "UPDATE otp_challenges SET ready=1,file=? WHERE key=? AND id=?",
+          )
+          .run(entry.file || null, key, entry.id),
+      )
+      .catch(async (err) => {
+        const cur = await db
+          .prepare("SELECT id FROM otp_challenges WHERE key=?")
+          .get(key);
+        if (cur?.id === entry.id) await discard(key);
+        if (verify)
+          need(
+            false,
+            err?.message?.includes("TEST_EMAIL")
+              ? err.message
+              : "Mailbox unavailable.",
+          );
       });
     if (verify || demo) await send;
     return result;
   }
   need(user, invalid);
-  const challenge = verifyCode(key, email, code);
+  const challenge = await verifyCode(key, email, code);
   need(challenge.salt === user.salt, invalid);
   if (verify) {
     need(
@@ -238,7 +302,7 @@ export async function recovery(uid, input) {
     await db.prepare(
       "INSERT INTO verified_emails(member,email,at) VALUES(?,?,?) ON CONFLICT(member) DO UPDATE SET email=excluded.email,at=excluded.at",
     ).run(uid, email, new Date().toISOString());
-    discard("reset:" + uid);
+    await discard("reset:" + uid);
   } else {
     validPassword(password);
     const salt = "v3:" + randomUUID(),
@@ -253,15 +317,15 @@ export async function recovery(uid, input) {
       );
       await db.prepare("DELETE FROM subscriptions WHERE audience=?").run(user.id);
     });
-    discard("verify:" + user.id);
-    discard("reset:" + user.id);
+    await discard("verify:" + user.id);
+    await discard("reset:" + user.id);
     await endCustomerSessions(user.id);
   }
   return result;
 }
 
 export async function emailAccess(input) {
-  purge();
+  await purge();
   const email = String(input.email || "")
     .trim()
     .toLowerCase(),
@@ -272,31 +336,55 @@ export async function emailAccess(input) {
   );
   if (input.action === "otpStart") {
     need(
-      allow("all", 120, 0) && allow(key, 6, 30000),
+      (await allow("all", 120, 0)) && (await allow(key, 6, 30000)),
       "Wait 30 seconds before requesting another code.",
     );
-    discard(key);
+    await discard(key);
     const id = randomUUID(),
       pin = String(randomInt(100000, 1000000));
     const entry = {
       id,
       email,
       purpose: "signin",
-      digest: digest(id, pin),
+      digest: await digest(id, pin),
       failures: 0,
       until: Date.now() + ttl,
+      file: null,
     };
-    pending.set(key, entry);
+    await db
+      .prepare("INSERT OR REPLACE INTO otp_challenges VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        key,
+        entry.id,
+        entry.email,
+        entry.purpose,
+        entry.digest,
+        0,
+        entry.until,
+        0,
+        null,
+        null,
+      );
     try {
       await deliver(entry, pin, input.lang === "hi");
-      entry.ready = true;
-    } catch {
-      if (pending.get(key) === entry) discard(key);
-      need(false, "Mailbox unavailable.");
+      await db
+        .prepare("UPDATE otp_challenges SET ready=1,file=? WHERE key=? AND id=?")
+        .run(entry.file || null, key, entry.id);
+    } catch (err) {
+      const cur = await db
+        .prepare("SELECT id FROM otp_challenges WHERE key=?")
+        .get(key);
+      if (cur?.id === entry.id) await discard(key);
+      need(
+        false,
+        err?.message?.includes("TEST_EMAIL")
+          ? err.message
+          : "Mailbox unavailable.",
+      );
     }
     return { ok: true, preview: demo };
   }
   need(input.action === "otpFinish", invalid);
-  verifyCode(key, email, input.code);
+  await verifyCode(key, email, input.code);
   return email;
 }

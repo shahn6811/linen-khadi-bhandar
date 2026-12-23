@@ -181,6 +181,13 @@ export async function identity(req, res, data, team = false) {
         "Enter a fresh authenticator code.",
       );
     }
+    if (!u.salt.startsWith("v3:")) {
+      const nextSalt = "v3:" + randomUUID();
+      const nextDigest = await hash(data.password, nextSalt);
+      await db
+        .prepare("UPDATE members SET salt=?,digest=? WHERE id=? AND salt=?")
+        .run(nextSalt, nextDigest, u.id, u.salt);
+    }
     attempts.delete(name);
     return await establish(req, res, u, team);
   } finally {
@@ -197,6 +204,10 @@ export async function memberData(user, input) {
   if (action === "deleteAccount") {
     need(user.role === "customer" && input.confirm === true, "Confirm account deletion.");
     await transaction(async () => {
+      const media = await db
+        .prepare("SELECT photo FROM review_media WHERE member=?")
+        .all(uid);
+      for (const m of media) await removePhoto(m.photo);
       for (const q of [
         "DELETE FROM sessions WHERE kind='customer' AND uid=?",
         "DELETE FROM subscriptions WHERE audience=?",
@@ -206,6 +217,7 @@ export async function memberData(user, input) {
         "DELETE FROM addresses WHERE member=?",
         "DELETE FROM watches WHERE member=?",
         "DELETE FROM notes WHERE member=?",
+        "DELETE FROM review_media WHERE member=?",
         "DELETE FROM referrals WHERE member=?",
         "DELETE FROM google_identity WHERE member=?",
         "DELETE FROM verified_emails WHERE member=?",

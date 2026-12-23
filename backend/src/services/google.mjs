@@ -93,7 +93,7 @@ export async function google(req, res) {
       typeof sub !== "string" ||
       !sub ||
       typeof email !== "string" ||
-      !/^\S+@gmail\.com$/i.test(email) ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       email.length > 180
     )
       return failed();

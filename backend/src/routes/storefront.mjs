@@ -63,7 +63,7 @@ export async function storefront(req, res, send) {
     const key = pin + "-" + grams;
     for (const [id, v] of quotes) if (v.until < Date.now()) quotes.delete(id);
     if (!quotes.has(key)) {
-      check(quotes.size < 500);
+      while (quotes.size >= 500) quotes.delete(quotes.keys().next().value);
       quotes.set(key, {
         until: Date.now() + 300000,
         result: courierEstimate({

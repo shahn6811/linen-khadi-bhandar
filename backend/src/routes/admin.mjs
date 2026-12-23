@@ -39,7 +39,7 @@ async function body(req, max = 16384) {
 export async function admin(req, res, send) {
   const path = req.url.slice(11);
   const current = req.headers.cookie
-    ?.split("; ")
+    ?.split(/;\s*/)
     .find((x) => x.startsWith("lkb="))
     ?.slice(4);
   if (path === "team") {
@@ -114,10 +114,16 @@ export async function admin(req, res, send) {
         );
       }
     });
-  } else if (path === "retry-mail")
-    await db.prepare("UPDATE emails SET attempts=0 WHERE id=? AND sent=0").run(
-      data.id,
+  } else if (path === "retry-mail") {
+    requireValue(
+      typeof data.id === "string" && data.id.trim(),
+      "Choose an order to retry email.",
     );
+    const updated = await db
+      .prepare("UPDATE emails SET attempts=0 WHERE id=? AND sent=0")
+      .run(data.id.trim());
+    requireValue(updated.changes > 0, "No pending emails found for this order.");
+  }
   else if (path === "logout") await logout(req, res, current);
   else if (path === "spotlight") await saveSpotlight(data);
   else if (path === "settings") await saveSettings(data);
