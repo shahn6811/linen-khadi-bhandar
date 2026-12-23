@@ -25,16 +25,25 @@ export const client = createClient(
 const txStore = new AsyncLocalStorage();
 const active = () => txStore.getStore() || client;
 
+function normalizeRow(row) {
+  if (!row) return row;
+  const out = {};
+  for (const [k, v] of Object.entries(row)) {
+    out[k] = v instanceof ArrayBuffer ? Buffer.from(v) : v;
+  }
+  return out;
+}
+
 export const db = {
   prepare(sql) {
     return {
       async get(...args) {
         const res = await active().execute({ sql, args });
-        return res.rows[0];
+        return normalizeRow(res.rows[0]);
       },
       async all(...args) {
         const res = await active().execute({ sql, args });
-        return res.rows;
+        return res.rows.map(normalizeRow);
       },
       async run(...args) {
         const res = await active().execute({ sql, args });
