@@ -121,7 +121,7 @@ test(
     );
     await stop();
     const db = new DatabaseSync(join(dir, "test.sqlite"));
-    seed(db);
+    await seed(db);
     db.close();
     await start("test");
     assert.ok(

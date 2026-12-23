@@ -17,10 +17,10 @@ test("owner orders and watched stock use encrypted push, retry and expire", asyn
     };
   for (const audience of ["buyer", "owner"])
     assert.ok(
-      push(audience, { device, op: "enable", subscription, lang: "hi" })
+      (await push(audience, { device, op: "enable", subscription, lang: "hi" }))
         .enabled,
     );
-  db.exec(`INSERT INTO orders VALUES('a','{"member":"buyer"}','pending');UPDATE orders SET status='paid';UPDATE orders SET status='packed';
+  await db.exec(`INSERT INTO orders VALUES('a','{"member":"buyer"}','pending');UPDATE orders SET status='paid';UPDATE orders SET status='packed';
 INSERT INTO inventory VALUES('item','{"id":"item","active":true,"fabric":true}');
 INSERT INTO stock VALUES('item','roll',1);INSERT INTO watches VALUES('buyer','item','2');
 INSERT OR REPLACE INTO stock VALUES('item','roll',2);UPDATE stock SET qty=3;`);
@@ -37,10 +37,10 @@ INSERT OR REPLACE INTO stock VALUES('item','roll',2);UPDATE stock SET qty=3;`);
     "stock",
   ]);
   assert.ok(events.every((x) => x[1] > 80));
-  db.exec("UPDATE push_jobs SET retry=0");
+  await db.exec("UPDATE push_jobs SET retry=0");
   await drain(async () => {
     throw { statusCode: 410 };
   });
-  assert.equal(db.prepare("SELECT count(*) n FROM push_jobs").get().n, 0);
-  assert.equal(db.prepare("SELECT count(*) n FROM subscriptions").get().n, 0);
+  assert.equal((await db.prepare("SELECT count(*) n FROM push_jobs").get()).n, 0);
+  assert.equal((await db.prepare("SELECT count(*) n FROM subscriptions").get()).n, 0);
 });

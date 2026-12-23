@@ -7,10 +7,10 @@ const db = existsSync(database)
   ? new DatabaseSync(database, { readOnly: true })
   : null;
 try {
-  const checks = liveChecks(db);
+  const checks = await liveChecks(db);
   for (const { label, ok } of checks) console.log(ok ? "PASS" : "TODO", label);
   if (db) {
-    console.log("Catalogue", JSON.stringify(readiness(db)));
+    console.log("Catalogue", JSON.stringify(await readiness(db)));
     const saved = JSON.parse(
       db.prepare("SELECT data FROM settings WHERE id=1").get()?.data || "{}",
     );

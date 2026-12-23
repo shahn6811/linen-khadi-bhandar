@@ -12,16 +12,16 @@ const sessions = new Map();
 const maxAge = mode === "live" ? 14400 : 28800;
 let attempts = [],
   authenticating = false;
-export function record(event, reference = null) {
-  db.prepare("INSERT INTO audit(at,event,reference) VALUES(?,?,?)").run(
+export async function record(event, reference = null) {
+  await db.prepare("INSERT INTO audit(at,event,reference) VALUES(?,?,?)").run(
     new Date().toISOString(),
     event,
     reference,
   );
-  db.exec("DELETE FROM audit WHERE id <= (SELECT max(id)-2000 FROM audit)");
+  await db.exec("DELETE FROM audit WHERE id <= (SELECT max(id)-2000 FROM audit)");
 }
-export function history() {
-  return db
+export async function history() {
+  return await db
     .prepare("SELECT at,event,reference FROM audit ORDER BY id DESC LIMIT 20")
     .all();
 }
@@ -38,10 +38,10 @@ function cookie(req, res, token) {
       (origin || req.phoneOrigin ? "; Secure" : ""),
   );
 }
-export function logout(req, res, current) {
+export async function logout(req, res, current) {
   sessions.delete(current);
   cookie(req, res, "");
-  record("Signed out");
+  await record("Signed out");
 }
 export function validPassword(value) {
   requireValue(
@@ -67,7 +67,7 @@ export async function authenticate(
   { password, setup, code, newPassword },
   change = false,
 ) {
-  const user = owner();
+  const user = await owner();
   requireValue(
     change ? user && signed(current) : setup === !user,
     "Reload this page to sign in.",
@@ -92,12 +92,12 @@ export async function authenticate(
     const accepted =
       !user || timingSafeEqual(user.hash, await hash(password, user.salt));
     const last = Number(
-      db.prepare("SELECT value FROM runtime WHERE key='lastOtp'").get()
+      (await db.prepare("SELECT value FROM runtime WHERE key='lastOtp'").get())
         ?.value ?? -1,
     );
     const step = key ? verifiedStep(key, code, last) : null;
     if (!accepted || (key && step === null)) {
-      record("Sign-in check failed");
+      await record("Sign-in check failed");
       requireValue(
         false,
         mfa
@@ -111,17 +111,17 @@ export async function authenticate(
       ? await hash(change ? newPassword : password, salt)
       : null;
     if (change) requireValue(signed(current), "Sign in again.");
-    transaction(() => {
+    await transaction(async () => {
       if (upgrade)
-        db.prepare("INSERT OR REPLACE INTO owner VALUES(1,?,?)").run(
+        await db.prepare("INSERT OR REPLACE INTO owner VALUES(1,?,?)").run(
           salt,
           nextHash,
         );
       if (key)
-        db.prepare("INSERT OR REPLACE INTO runtime VALUES('lastOtp',?)").run(
+        await db.prepare("INSERT OR REPLACE INTO runtime VALUES('lastOtp',?)").run(
           String(step),
         );
-      record(
+      await record(
         change
           ? "Password changed and devices signed out"
           : user
@@ -132,7 +132,7 @@ export async function authenticate(
     attempts = [];
     if (change) {
       sessions.clear();
-      db.prepare("DELETE FROM subscriptions WHERE audience='owner'").run();
+      await db.prepare("DELETE FROM subscriptions WHERE audience='owner'").run();
     }
     for (const [id, until] of sessions)
       if (until <= Date.now()) sessions.delete(id);

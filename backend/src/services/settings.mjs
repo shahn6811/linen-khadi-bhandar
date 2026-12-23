@@ -14,12 +14,12 @@ import { mode, shipping, pins, contact, policies, online } from "../config.mjs";
 import { photoFromDataURL, removePhoto } from "./media.mjs";
 
 import { defaults } from "./defaults.mjs";
-const stored = () =>
+const stored = async () =>
   JSON.parse(
-    db.prepare("SELECT data FROM settings WHERE id=1").get()?.data || "{}",
+    (await db.prepare("SELECT data FROM settings WHERE id=1").get())?.data || "{}",
   );
-export function settings() {
-  const { delivery, ...values } = stored();
+export async function settings() {
+  const { delivery, ...values } = await stored();
   return {
     ...defaults,
     contact: contact || "",
@@ -45,9 +45,9 @@ const pickText = (data, key, max, optional = false) => {
   );
   return value.trim();
 };
-export function saveSettings(input) {
-  transaction(() => {
-    const current = settings();
+export async function saveSettings(input) {
+  return transaction(async () => {
+    const current = await settings();
     requireValue(
       input.version === current.version,
       "Store settings changed. Refresh and try again.",
@@ -141,39 +141,41 @@ export function saveSettings(input) {
       announcement: pickText(input, "announcement", 100, true),
       story: pickText(input, "story", 2000),
       delivery: {
-        ...stored().delivery,
+        ...(await stored()).delivery,
         [mode]: { shipping, pins: [...new Set(pins)] },
       },
-      banners: banners.map((banner, i) => {
-        const old = current.banners[i];
-        let image = old.image;
-        if (banner.image !== image) {
-          image = banner.image === "" ? "" : photoFromDataURL(banner.image);
-          removePhoto(old.image);
-        }
-        requireValue([0, 1, 2].includes(banner.target), "Select a collection.");
-        return {
-          image,
-          preview: !!old.preview && image === old.image,
-          title: pickText(banner, "title", 42),
-          emphasis: pickText(banner, "emphasis", 42, true),
-          caption: pickText(banner, "caption", 55),
-          description: pickText(banner, "description", 130),
-          button: pickText(banner, "button", 30),
-          target: banner.target,
-        };
-      }),
+      banners: await Promise.all(
+        banners.map(async (banner, i) => {
+          const old = current.banners[i];
+          let image = old.image;
+          if (banner.image !== image) {
+            image = banner.image === "" ? "" : await photoFromDataURL(banner.image);
+            await removePhoto(old.image);
+          }
+          requireValue([0, 1, 2].includes(banner.target), "Select a collection.");
+          return {
+            image,
+            preview: !!old.preview && image === old.image,
+            title: pickText(banner, "title", 42),
+            emphasis: pickText(banner, "emphasis", 42, true),
+            caption: pickText(banner, "caption", 55),
+            description: pickText(banner, "description", 130),
+            button: pickText(banner, "button", 30),
+            target: banner.target,
+          };
+        }),
+      ),
     };
-    db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(
+    await db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(
       JSON.stringify(data),
     );
   });
 }
 
 // Home merchandising is versioned separately from checkout terms.
-export function saveSpotlight({ version, ids }) {
-  transaction(() => {
-    const current = stored();
+export async function saveSpotlight({ version, ids }) {
+  return transaction(async () => {
+    const current = await stored();
     requireValue(
       (current.spotlight?.version ?? 0) === version,
       "Slider changed. Refresh the list and try again.",
@@ -183,18 +185,17 @@ export function saveSpotlight({ version, ids }) {
       "Choose up to six different products.",
     );
     const find = db.prepare("SELECT 1 FROM inventory WHERE id=?");
-    requireValue(
-      ids.every((id) => typeof id === "string" && find.get(id)),
-      "Check your selected products.",
-    );
+    for (const id of ids) {
+      requireValue(typeof id === "string" && await find.get(id), "Check your selected products.");
+    }
     current.spotlight = { ids, version: version + 1 };
-    db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(
+    await db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(
       JSON.stringify(current),
     );
   });
 }
-export function customerSettings(visible = []) {
-  const { spotlight, ...config } = settings();
+export async function customerSettings(visible = []) {
+  const { spotlight, ...config } = await settings();
   const active = new Set(visible.map((p) => p.id));
   return {
     ...config,
@@ -205,10 +206,10 @@ export function customerSettings(visible = []) {
       !!process.env.WA_TOKEN &&
       !!process.env.WA_PHONE_ID &&
       !!process.env.WA_VERSION,
-    fulfilment: publicPolicy(),
-    arrivals: db
+    fulfilment: await publicPolicy(),
+    arrivals: (await db
       .prepare("SELECT id FROM inventory ORDER BY rowid DESC")
-      .all()
+      .all())
       .filter((r) => active.has(r.id))
       .slice(0, 10)
       .map((r) => r.id),

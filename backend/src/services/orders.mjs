@@ -15,7 +15,7 @@ import {
 import { settings } from "./settings.mjs";
 import { products } from "./catalog.mjs";
 import { discount as priceCut } from "./management.mjs";
-export function order({
+export async function order({
   member = null,
   gift = "",
   message = "",
@@ -40,13 +40,13 @@ export function order({
   acceptTerms,
 }) {
   const { shipping, pins, brand, contact, paused, version, policies } =
-    settings();
+    await settings();
   if (online)
     check(
       termsVersion === version && acceptTerms === "yes",
       "Check the latest shop terms and confirm your order.",
     );
-  const flags = settings().features;
+  const flags = (await settings()).features;
   check(member || flags.guestCheckout, "Sign in before placing an order.");
   check(!coupon || flags.coupons, "Coupons are currently unavailable.");
   check(!paused, "Check back soon. Checkout is temporarily paused.");
@@ -79,14 +79,15 @@ export function order({
       result === "success" || result === "cod",
       "Test payment declined. Nothing was charged.",
     );
-  return transaction(() => {
+  return transaction(async () => {
     let total = shipping;
     const available = new Map(
-      products()
+      (await products())
         .filter((p) => p.active)
         .map((p) => [p.id, p]),
     );
-    const lines = items.map(({ id, option, qty, price }) => {
+    const lines = [];
+    for (const { id, option, qty, price } of items) {
       const p = available.get(id);
       check(
         p && Number.isInteger(qty) && qty > 0 && qty <= 99 && price === p.price,
@@ -96,49 +97,47 @@ export function order({
       const variant = p.fabric ? "roll" : option,
         units = qty * (p.fabric ? Number(option) : 1);
       check(
-        db
+        (await db
           .prepare(
             "UPDATE stock SET qty=qty-? WHERE sku=? AND variant=? AND qty>=?",
           )
-          .run(units, id, variant, units).changes,
+          .run(units, id, variant, units)).changes,
         "Stock changed. Please review your bag.",
       );
       total += units * p.price;
-      return {
+      lines.push({
         id,
         name: p.name,
         nameHi: p.hindi?.name,
-        unitCost:
-          db.prepare("SELECT amount FROM costs WHERE sku=?").get(id)?.amount ??
-          null,
+        unitCost: (await db.prepare("SELECT amount FROM costs WHERE sku=?").get(id))?.amount ?? null,
         variant,
         units,
         qty,
         option,
         price,
         grams: p.weight ? Math.ceil(p.weight * units) : 0,
-      };
-    });
+      });
+    }
     check(!gift && typeof message === "string" && message.length <= 180);
     const used =
       redeem && !coupon
         ? Math.min(
-            points(member),
+            await points(member),
             Math.max(0, Math.floor(total - shipping - 1)),
           )
         : 0;
-    const saving = coupon ? priceCut(coupon, total - shipping) : used;
+    const saving = coupon ? await priceCut(coupon, total - shipping) : used;
     check(discount === saving, "Check the latest coupon amount.");
     total = Math.round((total - saving) * 100) / 100;
     const id = randomUUID();
     const cod = result === "cod",
-      rules = policy();
+      rules = await policy();
     if (cod)
       check(
         (mode === "demo" ||
           (process.env.ENABLE_COD === "yes" &&
             member &&
-            db
+            await db
               .prepare(
                 "SELECT 1 FROM verified_emails WHERE member=? AND lower(email)=lower(?)",
               )
@@ -153,7 +152,7 @@ export function order({
       tax: rules.tax,
       gstin: rules.gstin,
     };
-    db.prepare("INSERT INTO orders VALUES(?,?,?)").run(
+    await db.prepare("INSERT INTO orders VALUES(?,?,?)").run(
       id,
       JSON.stringify({
         member,
@@ -187,28 +186,29 @@ export function order({
       online ? "pending" : cod ? "cod-due" : "test-paid",
     );
     if (!online && member && fromCart)
-      db.prepare("DELETE FROM carts WHERE member=?").run(member);
+      await db.prepare("DELETE FROM carts WHERE member=?").run(member);
     return { id, total, ...(cod ? { cod: true } : {}) };
   });
 }
-export const lookup = (id) =>
+export const lookup = async (id) =>
   db.prepare("SELECT * FROM orders WHERE id=?").get(id);
-function release(id, status) {
-  transaction(() => {
-    const row = lookup(id);
+async function release(id, status) {
+  return transaction(async () => {
+    const row = await lookup(id);
+    if (!row) return;
     if (row.status !== "pending") return;
     for (const l of JSON.parse(row.details).lines)
-      db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
+      await db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
         l.units,
         l.id,
         l.variant,
       );
-    db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
+    await db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
   });
 }
 export async function payment(data) {
   check(typeof data.requestId === "string");
-  const prior = db
+  const prior = await db
     .prepare("SELECT * FROM orders WHERE json_extract(details,'$.requestId')=?")
     .get(data.requestId);
   if (prior) {
@@ -249,16 +249,16 @@ export async function payment(data) {
       : { id: prior.id, processing: true };
   }
   check(
-    !db
+    !(await db
       .prepare(
         "SELECT 1 FROM orders WHERE status='pending' AND json_extract(details,'$.phone')=?",
       )
-      .get(String(data.phone)),
+      .get(String(data.phone))),
     "Check your previous order. A payment is pending for this phone.",
   );
-  const { id, total, cod } = order(data);
+  const { id, total, cod } = await order(data);
   if (mode === "live") {
-    const weights = JSON.parse(lookup(id).details).lines.map(
+    const weights = JSON.parse((await lookup(id)).details).lines.map(
       (item) => item.grams,
     );
     const weight = Math.max(
@@ -268,11 +268,11 @@ export async function payment(data) {
     try {
       const ok = await serviceable({ billing_pincode: data.pin, weight, cod });
       if (!ok) throw Error("unsupported");
-      const current = settings();
+      const current = await settings();
       if (current.paused || current.version !== data.termsVersion)
         throw Error("changed");
     } catch (err) {
-      release(id, "failed");
+      await release(id, "failed");
       throw Error(
         err.message === "unsupported"
           ? "Check delivery PIN. No courier is available for this parcel."
@@ -284,18 +284,19 @@ export async function payment(data) {
   }
   if (cod) {
     check(
-      db
+      (await db
         .prepare(
           "UPDATE orders SET status='cod-review' WHERE id=? AND status='pending'",
         )
-        .run(id).changes,
+        .run(id)).changes,
     );
     return { id, total, cod: true };
   }
   try {
-    const link = await gateway(id, total, undefined, settings().brand);
-    const details = JSON.parse(lookup(id).details);
-    db.prepare("UPDATE orders SET details=? WHERE id=?").run(
+    const currentSettings = await settings();
+    const link = await gateway(id, total, undefined, currentSettings.brand);
+    const details = JSON.parse((await lookup(id)).details);
+    await db.prepare("UPDATE orders SET details=? WHERE id=?").run(
       JSON.stringify({ ...details, link: link.id, url: link.url }),
       id,
     );
@@ -307,7 +308,7 @@ export async function payment(data) {
   }
 }
 export async function operations({ id, task, box }) {
-  const row = lookup(id);
+  const row = await lookup(id);
   requireValue(online && row, "Order unavailable.");
   const d = JSON.parse(row.details);
   requireValue(d.mode === mode, "Wrong shop mode.");
@@ -328,13 +329,13 @@ export async function operations({ id, task, box }) {
       available,
       "No courier is available for this parcel. Check the measurements.",
     );
-    const latest = lookup(id);
+    const latest = await lookup(id);
     requireValue(
       latest.status === "packed" && latest.details === row.details,
       "Order changed. Refresh the list.",
     );
     d.shipment = { reference: payload.order_id, review: true };
-    db.prepare(
+    await db.prepare(
       "UPDATE orders SET details=?,status='submitting' WHERE id=?",
     ).run(JSON.stringify(d), id);
     try {
@@ -342,7 +343,7 @@ export async function operations({ id, task, box }) {
     } catch {
       d.shipment.review = true;
     }
-    db.prepare("UPDATE orders SET details=?,status='packed' WHERE id=?").run(
+    await db.prepare("UPDATE orders SET details=?,status='packed' WHERE id=?").run(
       JSON.stringify(d),
       id,
     );
@@ -362,7 +363,7 @@ export async function operations({ id, task, box }) {
       ),
     "Check refund status.",
   );
-  db.prepare("UPDATE orders SET status='refunding' WHERE id=?").run(id);
+  await db.prepare("UPDATE orders SET status='refunding' WHERE id=?").run(id);
   await reconcileRefund(id, d);
 }
 const refundBusy = new Set();
@@ -371,13 +372,13 @@ async function reconcileRefund(id, d) {
   refundBusy.add(id);
   try {
     const { state, ...refs } = await fullRefund(id, d);
-    db.prepare("UPDATE orders SET status=?,details=? WHERE id=?").run(
+    await db.prepare("UPDATE orders SET status=?,details=? WHERE id=?").run(
       state,
       JSON.stringify({ ...d, ...refs }),
       id,
     );
   } catch {
-    db.prepare("UPDATE orders SET status='refund-review' WHERE id=?").run(id);
+    await db.prepare("UPDATE orders SET status='refund-review' WHERE id=?").run(id);
   } finally {
     refundBusy.delete(id);
   }
@@ -387,7 +388,7 @@ export async function sync() {
   if (syncing) return;
   syncing = true;
   try {
-    for (const row of db
+    for (const row of await db
       .prepare("SELECT * FROM orders WHERE status='pending'")
       .all()) {
       const d = JSON.parse(row.details);
@@ -397,51 +398,51 @@ export async function sync() {
           const age = Date.now() - Date.parse(d.date);
           if (age < 60000) continue;
           if (d.cod) {
-            release(row.id, "failed");
+            await release(row.id, "failed");
             continue;
           }
           const recovered = await findLink(row.id, d.total);
           if (!recovered) {
-            if (age >= 2400000) release(row.id, "failed");
+            if (age >= 2400000) await release(row.id, "failed");
             continue;
           }
           d.link = recovered.id;
           d.url = recovered.url;
-          db.prepare(
+          await db.prepare(
             "UPDATE orders SET details=? WHERE id=? AND status='pending'",
           ).run(JSON.stringify(d), row.id);
         }
         const state = await gateway(row.id, d.total, d.link);
         if (state === "paid")
-          db.prepare(
+            await db.prepare(
             "UPDATE orders SET status='paid' WHERE id=? AND status='pending'",
           ).run(row.id);
-        if (["cancelled", "expired"].includes(state)) release(row.id, state);
+        if (["cancelled", "expired"].includes(state)) await release(row.id, state);
       } catch {
         console.error("Payment reconciliation needs attention", row.id);
       }
     }
-    for (const row of db
+    for (const row of await db
       .prepare("SELECT * FROM orders WHERE status='refunding'")
       .all()) {
       const d = JSON.parse(row.details);
       if (d.mode === mode) await reconcileRefund(row.id, d);
     }
-    for (const job of db
+    for (const job of await db
       .prepare(
         "SELECT * FROM emails WHERE sent=0 AND attempts<10 ORDER BY rowid LIMIT 20",
       )
       .all()) {
-      const d = JSON.parse(lookup(job.id).details);
+      const d = JSON.parse((await lookup(job.id)).details);
       if (d.mode !== mode) continue;
       try {
         await notify(job.id, d, job.status);
-        db.prepare("UPDATE emails SET sent=1 WHERE id=? AND status=?").run(
+        await db.prepare("UPDATE emails SET sent=1 WHERE id=? AND status=?").run(
           job.id,
           job.status,
         );
       } catch {
-        db.prepare(
+        await db.prepare(
           "UPDATE emails SET attempts=attempts+1 WHERE id=? AND status=?",
         ).run(job.id, job.status);
         console.error("Email pending", job.id);
@@ -451,9 +452,9 @@ export async function sync() {
     syncing = false;
   }
 }
-export function refund(id, status = "test-refunded") {
-  transaction(() => {
-    const row = db
+export async function refund(id, status = "test-refunded") {
+  return transaction(async () => {
+    const row = await db
       .prepare(
         "SELECT details FROM orders WHERE id=? AND status IN ('cod-due','test-paid','packed','shipped','delivered')",
       )
@@ -463,15 +464,15 @@ export function refund(id, status = "test-refunded") {
       "No refundable test order",
     );
     for (const l of JSON.parse(row.details).lines)
-      db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
+      await db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
         l.units,
         l.id,
         l.variant,
       );
-    db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
+    await db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
   });
 }
-export function updateOrder({ id, status, next, tracking }) {
+export async function updateOrder({ id, status, next, tracking }) {
   const transitions = {
     "cod-review": ["cod-due", "cancelled"],
     "cod-due": ["packed", "cancelled"],
@@ -481,17 +482,17 @@ export function updateOrder({ id, status, next, tracking }) {
     shipped: ["delivered", "test-refunded"],
     delivered: ["test-refunded"],
   };
-  const row = db.prepare("SELECT * FROM orders WHERE id=?").get(id);
+  const row = await db.prepare("SELECT * FROM orders WHERE id=?").get(id);
   requireValue(
     row && row.status === status && transitions[status]?.includes(next),
     "Order changed. Refresh the list.",
   );
   requireValue(
-    !db
+    !(await db
       .prepare(
         "SELECT 1 FROM cases WHERE oid=? AND state IN ('open','approved')",
       )
-      .get(id),
+      .get(id)),
     "Resolve the customer request first.",
   );
   if (JSON.parse(row.details).cod && next === "test-refunded")
@@ -502,17 +503,17 @@ export function updateOrder({ id, status, next, tracking }) {
         ["cod-review", "cod-due", "packed"].includes(status),
       "Check shipment before cancellation.",
     );
-    return transaction(() => {
+    return transaction(async () => {
       for (const l of JSON.parse(row.details).lines)
-        db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
+        await db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
           l.units,
           l.id,
           l.variant,
         );
-      db.prepare("UPDATE orders SET status='cancelled' WHERE id=?").run(id);
+      await db.prepare("UPDATE orders SET status='cancelled' WHERE id=?").run(id);
     });
   }
-  if (["cancelled", "test-refunded"].includes(next)) return refund(id, next);
+  if (["cancelled", "test-refunded"].includes(next)) return await refund(id, next);
   const details = JSON.parse(row.details);
   if (next === "shipped") {
     requireValue(
@@ -522,7 +523,7 @@ export function updateOrder({ id, status, next, tracking }) {
     details.tracking = tracking.trim();
     if (details.shipment) details.shipment.review = false;
   }
-  db.prepare("UPDATE orders SET status=?,details=? WHERE id=?").run(
+  await db.prepare("UPDATE orders SET status=?,details=? WHERE id=?").run(
     next,
     JSON.stringify(details),
     id,
@@ -535,32 +536,32 @@ export async function dispatch() {
   running = true;
   try {
     if (process.env.ENABLE_WHATSAPP === "yes") {
-      for (const job of db
+      for (const job of await db
         .prepare(
           "SELECT * FROM messages WHERE delivery='queued' ORDER BY rowid LIMIT 10",
         )
         .all()) {
-        const row = lookup(job.oid);
+        const row = await lookup(job.oid);
         const mark = (v) =>
           db
             .prepare("UPDATE messages SET delivery=? WHERE oid=? AND state=?")
             .run(v, job.oid, job.state);
         if (!row || row.status !== job.state) {
-          mark("skipped");
+          await mark("skipped");
           continue;
         }
-        mark("sending");
+        await mark("sending");
         try {
           await whatsapp(job.oid, JSON.parse(row.details), job.state);
-          mark("sent");
+          await mark("sent");
         } catch {
-          mark("review");
+          await mark("review");
           console.error("Review WhatsApp status", job.oid);
         }
       }
     }
     if (process.env.ENABLE_TRACKING !== "yes") return;
-    for (const row of db
+    for (const row of await db
       .prepare(
         "SELECT * FROM orders WHERE status IN ('packed','shipped') AND json_extract(details,'$.shipment.shipment') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cases WHERE oid=orders.id AND state IN ('open','approved')) ORDER BY coalesce(json_extract(details,'$.checkedAt'),0) LIMIT 12",
       )
@@ -583,7 +584,7 @@ export async function dispatch() {
       } catch {
         d.trackingError = true;
       }
-      db.prepare(
+      await db.prepare(
         "UPDATE orders SET details=?,status=? WHERE id=? AND status=? AND details=? AND NOT EXISTS(SELECT 1 FROM cases WHERE oid=? AND state IN ('open','approved'))",
       ).run(JSON.stringify(d), status, row.id, row.status, row.details, row.id);
     }

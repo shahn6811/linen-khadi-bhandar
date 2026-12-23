@@ -36,7 +36,7 @@ function validate(ticket) {
   if (ticket?.details?.error === "DeviceNotRegistered") e.statusCode = 410;
   throw e;
 }
-db.exec(
+await db.exec(
   "CREATE TABLE IF NOT EXISTS native_receipts(ticket TEXT PRIMARY KEY,sub TEXT REFERENCES subscriptions(id) ON DELETE CASCADE,due INTEGER)",
 );
 export async function sendNative(token, j, post = request) {
@@ -55,24 +55,24 @@ export async function sendNative(token, j, post = request) {
   ]);
   validate(ticket);
   if (!ticket.id) throw Error("No push ticket");
-  db.prepare(
+  await db.prepare(
     "INSERT OR IGNORE INTO native_receipts SELECT ?,id,unixepoch()+900 FROM subscriptions WHERE id=?",
   ).run(ticket.id, j.sub);
 }
 export async function receipts(post = request) {
-  const jobs = db
+  const jobs = await db
     .prepare("SELECT * FROM native_receipts WHERE due<=unixepoch() LIMIT 100")
     .all();
   if (!jobs.length) return;
-  db.prepare("DELETE FROM native_receipts WHERE due<unixepoch()-86400").run();
+  await db.prepare("DELETE FROM native_receipts WHERE due<unixepoch()-86400").run();
   const results = await post("getReceipts", { ids: jobs.map((j) => j.ticket) });
   for (const j of jobs) {
     const r = results[j.ticket];
     if (!r) continue;
     if (r.details?.error === "DeviceNotRegistered")
-      db.prepare("DELETE FROM subscriptions WHERE id=?").run(j.sub);
+      await db.prepare("DELETE FROM subscriptions WHERE id=?").run(j.sub);
     else if (r.status !== "ok")
       console.error("Native notification receipt failed");
-    db.prepare("DELETE FROM native_receipts WHERE ticket=?").run(j.ticket);
+    await db.prepare("DELETE FROM native_receipts WHERE ticket=?").run(j.ticket);
   }
 }

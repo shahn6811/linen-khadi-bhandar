@@ -8,15 +8,15 @@ const escape = (s) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 const url = (p) => origin + "/shop/?product=" + encodeURIComponent(p.id);
-export function discovery(req, res) {
+export async function discovery(req, res) {
   if (
     req.url === "/merchant.xml" &&
     mode === "live" &&
     process.env.ENABLE_MERCHANT === "yes" &&
-    !settings().paused
+    !(await settings()).paused
   ) {
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
-    res.end(merchantFeed(storefrontProducts(), settings().brand));
+    res.end(merchantFeed(await storefrontProducts(), (await settings()).brand));
     return true;
   }
   if (req.url === "/robots.txt") {
@@ -36,7 +36,7 @@ export function discovery(req, res) {
     res.setHeader("Content-Type", "application/xml");
     res.end(
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
-        [origin + "/shop/", ...storefrontProducts().map(url)]
+        [origin + "/shop/", ...(await storefrontProducts()).map(url)]
           .map((v) => "<url><loc>" + escape(v) + "</loc></url>")
           .join("") +
         "</urlset>",
@@ -44,10 +44,10 @@ export function discovery(req, res) {
     return true;
   }
 }
-export function metadata(bytes, request) {
+export async function metadata(bytes, request) {
   if (mode !== "live" || !request.includes("product=")) return bytes;
   const sku = new URL(request, origin).searchParams.get("product");
-  const p = storefrontProducts().find((v) => v.id === sku);
+  const p = (await storefrontProducts()).find((v) => v.id === sku);
   if (!p) return bytes;
   const variant = new URL(request, origin).searchParams.get("variant");
   const selected = p.options.includes(variant) ? variant : null;

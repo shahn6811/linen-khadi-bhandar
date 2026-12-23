@@ -5,14 +5,14 @@ import { customer, signCustomer } from "./members.mjs";
 const flows = new Map();
 const secret = () => randomBytes(32).toString("base64url");
 export async function google(req, res) {
-  const config = settings();
+  const config = await settings();
   const redirect = (path) => {
     res.statusCode = 302;
     res.setHeader("Location", path);
     res.end();
   };
   const failed = () => redirect("/shop/?auth=failed");
-  if (!config.features.googleLogin || !config.googleReady || customer(req))
+  if (!config.features.googleLogin || !config.googleReady || (await customer(req)))
     return failed();
   const callback = origin + "/api/google/callback",
     client_id = process.env.GOOGLE_CLIENT_ID;
@@ -97,7 +97,7 @@ export async function google(req, res) {
       email.length > 180
     )
       return failed();
-    signCustomer(req, res, email.toLowerCase(), sub);
+    await signCustomer(req, res, email.toLowerCase(), sub);
     return redirect("/shop/?auth=success");
   } catch {
     return failed();

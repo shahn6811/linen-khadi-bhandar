@@ -51,7 +51,7 @@ function normalize(bytes) {
   }
   invalid();
 }
-export function addPhoto(bytes) {
+export async function addPhoto(bytes) {
   requireValue(
     Buffer.isBuffer(bytes) &&
       bytes.length >= 32 &&
@@ -61,18 +61,18 @@ export function addPhoto(bytes) {
     "Choose a JPEG up to 3 MB.",
   );
   const id = "/photos/" + randomUUID();
-  db.prepare("INSERT INTO photos VALUES(?,?)").run(id, normalize(bytes));
+  await db.prepare("INSERT INTO photos VALUES(?,?)").run(id, normalize(bytes));
   return id;
 }
-export function photoFromDataURL(data) {
+export async function photoFromDataURL(data) {
   requireValue(
     typeof data === "string" && data.startsWith("data:image/jpeg;base64,"),
     "Check photo format.",
   );
   return addPhoto(Buffer.from(data.slice(23), "base64"));
 }
-export const photoExists = (id) =>
-  !!db.prepare("SELECT 1 FROM photos WHERE id=?").get(id);
-export function removePhoto(id) {
-  if (id) db.prepare("DELETE FROM photos WHERE id=?").run(id);
+export const photoExists = async (id) =>
+  !!(await db.prepare("SELECT 1 FROM photos WHERE id=?").get(id));
+export async function removePhoto(id) {
+  if (id) await db.prepare("DELETE FROM photos WHERE id=?").run(id);
 }

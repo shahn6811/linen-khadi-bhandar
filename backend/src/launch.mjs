@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { frontend, database, dataHome } from "./paths.mjs";
 import { readKey } from "./services/totp.mjs";
 
-export function liveChecks(db, env = process.env) {
+export async function liveChecks(db, env = process.env) {
   const checks = [];
   const add = (label, ok) => checks.push({ label, ok: !!ok });
   add("Node 24 or newer", Number(process.versions.node.split(".")[0]) >= 24);
@@ -82,23 +82,23 @@ export function liveChecks(db, env = process.env) {
   if (db) {
     add(
       "Database integrity",
-      db.prepare("PRAGMA quick_check").get().quick_check === "ok",
+      (await db.prepare("PRAGMA quick_check").get()).quick_check === "ok",
     );
     add(
       "Store owner created",
-      db.prepare("SELECT 1 FROM owner WHERE id=1").get(),
+      await db.prepare("SELECT 1 FROM owner WHERE id=1").get(),
     );
-    const pinned = db
+    const pinned = (await db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime'",
       )
-      .get()
-      ? db.prepare("SELECT value FROM runtime WHERE key='environment'").get()
+      .get())
+      ? await db.prepare("SELECT value FROM runtime WHERE key='environment'").get()
           ?.value
       : null;
     add("Separate from staging", !pinned || pinned === "live");
     const stored = JSON.parse(
-      db.prepare("SELECT data FROM settings WHERE id=1").get()?.data || "{}",
+      (await db.prepare("SELECT data FROM settings WHERE id=1").get())?.data || "{}",
     );
     add(
       "Customer contact and policy text",
@@ -106,10 +106,10 @@ export function liveChecks(db, env = process.env) {
         (stored.policies ?? env.STORE_POLICIES)?.trim(),
     );
     const photos = new Set(
-      db
+      (await db
         .prepare("SELECT id FROM photos WHERE length(image)>0")
         .all()
-        .map((r) => r.id),
+      ).map((r) => r.id),
     );
     add(
       "No preview or missing banner photos",
@@ -119,17 +119,17 @@ export function liveChecks(db, env = process.env) {
     );
     add(
       "No preview or test orders",
-      !db
+      !(await db
         .prepare(
           "SELECT 1 FROM orders WHERE json_extract(details,'$.mode') IS NOT 'live' LIMIT 1",
         )
-        .get(),
+        .get()),
     );
-    const items = db
+    const items = (await db
       .prepare("SELECT data FROM inventory")
       .all()
-      .map((r) => JSON.parse(r.data));
-    const audit = readiness(db);
+    ).map((r) => JSON.parse(r.data));
+    const audit = await readiness(db);
     add("Seller details for receipts", audit.seller);
     add("At least one purchasable non-sample listing", audit.ready > 0);
     const active = items.filter((p) => p.active);
@@ -157,18 +157,18 @@ export function liveChecks(db, env = process.env) {
   );
   return checks;
 }
-export function assertEnvironment(db, mode) {
-  const pinned = db
+export async function assertEnvironment(db, mode) {
+  const pinned = (await db
     .prepare("SELECT value FROM runtime WHERE key='environment'")
-    .get()?.value;
+    .get())?.value;
   if (pinned && pinned !== mode)
     throw Error("Choose a separate database for each environment.");
   if (mode === "demo") return;
-  if (!db.prepare("SELECT 1 FROM owner WHERE id=1").get())
+  if (!(await db.prepare("SELECT 1 FROM owner WHERE id=1").get()))
     throw Error("Create the owner locally before enabling payment services.");
   if (mode === "live") {
     // Selling the final unit must never prevent a restart or order fulfilment.
-    const missing = liveChecks(db).filter(
+    const missing = (await liveChecks(db)).filter(
       (c) =>
         !c.ok &&
         !(
@@ -181,5 +181,5 @@ export function assertEnvironment(db, mode) {
         "Launch checks incomplete. " + missing.map((c) => c.label).join(", "),
       );
   }
-  db.prepare("INSERT OR IGNORE INTO runtime VALUES('environment',?)").run(mode);
+  await db.prepare("INSERT OR IGNORE INTO runtime VALUES('environment',?)").run(mode);
 }

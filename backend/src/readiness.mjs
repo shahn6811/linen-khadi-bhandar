@@ -1,17 +1,17 @@
 // No customer data or provider configuration is returned to the dashboard.
-export function readiness(db) {
+export async function readiness(db) {
   const policy = JSON.parse(
-    db.prepare("SELECT value FROM runtime WHERE key='policy'").get()?.value ||
+    (await db.prepare("SELECT value FROM runtime WHERE key='policy'").get())?.value ||
       "{}",
   );
   const photos = new Set(
-    db
+    (await db
       .prepare("SELECT id FROM photos WHERE length(image)>0")
-      .all()
+      .all())
       .map((r) => r.id),
   );
   const stock = new Map();
-  for (const { sku, variant, qty } of db.prepare("SELECT * FROM stock").all()) {
+  for (const { sku, variant, qty } of await db.prepare("SELECT * FROM stock").all()) {
     if (!stock.has(sku)) stock.set(sku, new Map());
     stock.get(sku).set(variant, qty);
   }
@@ -23,7 +23,7 @@ export function readiness(db) {
     hidden: 0,
     issues: [],
   };
-  for (const { data } of db
+  for (const { data } of await db
     .prepare("SELECT data FROM inventory ORDER BY id")
     .all()) {
     const p = JSON.parse(data);

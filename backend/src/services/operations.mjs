@@ -4,11 +4,8 @@ import { randomUUID } from "node:crypto";
 import { saveProduct, products } from "./catalog.mjs";
 import { mode } from "../config.mjs";
 const now = () => new Date().toISOString();
-const read = (id) => db.prepare("SELECT * FROM orders WHERE id=?").get(id);
-const text = (s, max = 160) =>
-  typeof s === "string" && s.trim() && s.length <= max;
-const integer = (s, max) => Number.isInteger(s) && s >= 0 && s <= max;
-export function policy() {
+const read = async (id) => await db.prepare("SELECT * FROM orders WHERE id=?").get(id);
+export async function policy() {
   return {
     threshold: 3,
     limit: 0,
@@ -18,22 +15,22 @@ export function policy() {
     gstin: "",
     seller: "",
     ...JSON.parse(
-      db.prepare("SELECT value FROM runtime WHERE key='policy'").get()?.value ||
+      (await db.prepare("SELECT value FROM runtime WHERE key='policy'").get())?.value ||
         "{}",
     ),
   };
 }
-export function publicPolicy() {
-  const { limit, pins, days } = policy();
+export async function publicPolicy() {
+  const { limit, pins, days } = await policy();
   return {
     limit: mode === "demo" || process.env.ENABLE_COD === "yes" ? limit : 0,
     pins,
     days,
   };
 }
-export function request(uid, input) {
+export async function request(uid, input) {
   const { id, kind, reason, size, line } = input,
-    row = read(id);
+    row = await read(id);
   need(uid && row && text(reason, 300), "Check your request.");
   const d = JSON.parse(row.details);
   need(
@@ -52,20 +49,20 @@ export function request(uid, input) {
       integer(line, d.lines.length - 1) &&
         l.variant !== "roll" &&
         size !== l.option &&
-        products().some(
+        (await products()).some(
           (p) => p.id === l.id && p.active && p.options.includes(size),
         ),
       "Choose another size.",
     );
   need(
-    !db
+    !(await db
       .prepare(
         "SELECT 1 FROM cases WHERE oid=? AND state IN ('open','approved')",
       )
-      .get(id),
+      .get(id)),
     "Request already pending.",
   );
-  db.prepare("INSERT INTO cases VALUES(?,?,?,?,?,?,?,?,?)").run(
+  await db.prepare("INSERT INTO cases VALUES(?,?,?,?,?,?,?,?,?)").run(
     randomUUID(),
     id,
     kind,
@@ -78,67 +75,38 @@ export function request(uid, input) {
   );
 }
 export const metrics = { requests: 0, failures: 0, latest: null };
-export function operations() {
+export async function operations() {
+  const cases = await db.prepare("SELECT * FROM cases ORDER BY rowid DESC").all();
+  const caseRows = [];
+  for (const c of cases) {
+    caseRows.push({
+      ...c,
+      jobs: await db.prepare("SELECT kind,state,ref FROM service_jobs WHERE cid=?").all(c.id),
+    });
+  }
   return {
-    policy: policy(),
-    abandoned: db
-      .prepare(
-        "SELECT count(*) n FROM carts WHERE touched BETWEEN unixepoch()-2592000 AND unixepoch()-1800",
-      )
-      .get().n,
-    waReview: db
-      .prepare(
-        "SELECT oid,state FROM messages WHERE delivery='review' ORDER BY rowid DESC LIMIT 50",
-      )
-      .all(),
-    waPending: db
-      .prepare(
-        "SELECT count(*) n FROM messages WHERE delivery IN ('queued','review')",
-      )
-      .get().n,
+    policy: await policy(),
+    abandoned: (await db.prepare("SELECT count(*) n FROM carts WHERE touched BETWEEN unixepoch()-2592000 AND unixepoch()-1800").get()).n,
+    waReview: await db.prepare("SELECT oid,state FROM messages WHERE delivery='review' ORDER BY rowid DESC LIMIT 50").all(),
+    waPending: (await db.prepare("SELECT count(*) n FROM messages WHERE delivery IN ('queued','review')").get()).n,
     metrics: {
       ...metrics,
       minutes: Math.floor(process.uptime() / 60),
-      backupError: db
-        .prepare("SELECT value FROM runtime WHERE key='backupError'")
-        .get()?.value,
-      mail: db.prepare("SELECT count(*) n FROM emails WHERE sent=0").get().n,
+      backupError: (await db.prepare("SELECT value FROM runtime WHERE key='backupError'").get())?.value,
+      mail: (await db.prepare("SELECT count(*) n FROM emails WHERE sent=0").get()).n,
     },
-    cartMailStats: db
-      .prepare("SELECT state,count(*) n FROM cart_consent GROUP BY state")
-      .all(),
-    cases: db
-      .prepare("SELECT * FROM cases ORDER BY rowid DESC")
-      .all()
-      .map((c) => ({
-        ...c,
-        jobs: db
-          .prepare("SELECT kind,state,ref FROM service_jobs WHERE cid=?")
-          .all(c.id),
-      })),
-    movements: db
-      .prepare("SELECT * FROM movements ORDER BY rowid DESC LIMIT 300")
-      .all(),
-    purchases: db
-      .prepare("SELECT * FROM purchases ORDER BY rowid DESC LIMIT 200")
-      .all(),
-    customers: db
-      .prepare(
-        "SELECT m.id,m.username,v.email,n.note FROM members m LEFT JOIN verified_emails v ON v.member=m.id LEFT JOIN notes n ON n.member=m.id WHERE m.role='customer' ORDER BY username",
-      )
-      .all(),
-    jobs: db
-      .prepare(
-        "SELECT count(*) queued,coalesce(sum(attempts>0),0) retrying FROM push_jobs",
-      )
-      .get(),
-    backup: db.prepare("SELECT value FROM runtime WHERE key='lastBackup'").get()
-      ?.value,
+    cartMailStats: await db.prepare("SELECT state,count(*) n FROM cart_consent GROUP BY state").all(),
+    cases: caseRows,
+    movements: await db.prepare("SELECT * FROM movements ORDER BY rowid DESC LIMIT 300").all(),
+    purchases: await db.prepare("SELECT * FROM purchases ORDER BY rowid DESC LIMIT 200").all(),
+    customers: await db.prepare("SELECT m.id,m.username,v.email,n.note FROM members m LEFT JOIN verified_emails v ON v.member=m.id LEFT JOIN notes n ON n.member=m.id WHERE m.role='customer' ORDER BY username").all(),
+    jobs: await db.prepare("SELECT count(*) queued,coalesce(sum(attempts>0),0) retrying FROM push_jobs").get(),
+    backup: (await db.prepare("SELECT value FROM runtime WHERE key='lastBackup'").get())?.value,
   };
 }
-export function change(x) {
+export async function change(x) {
   const { action, id, note = "", next } = x;
-  transaction(() => {
+  return transaction(async () => {
     if (action === "policy") {
       const { threshold, limit, pins, days, tax, gstin, seller } = x;
       need(
@@ -158,12 +126,15 @@ export function change(x) {
           (mode !== "live" || seller.trim()),
         "Check store rules.",
       );
-      db.prepare("INSERT OR REPLACE INTO runtime VALUES('policy',?)").run(
+      await db.prepare("INSERT OR REPLACE INTO runtime VALUES('policy',?)").run(
         JSON.stringify({ threshold, limit, pins, days, tax, gstin, seller }),
       );
-      db.exec("UPDATE changes SET revision=revision+1");
-    } else if (action === "case") {
-      const c = db.prepare("SELECT * FROM cases WHERE id=?").get(id);
+      await db.exec("UPDATE changes SET revision=revision+1");
+      return;
+    }
+
+    if (action === "case") {
+      const c = await db.prepare("SELECT * FROM cases WHERE id=?").get(id);
       need(
         c &&
           typeof note === "string" &&
@@ -173,14 +144,15 @@ export function change(x) {
             (next === "completed" && c.state === "approved")),
         "Refresh requests.",
       );
-      const row = read(c.oid),
-        d = JSON.parse(row.details);
-      const payout = db
+      const row = await read(c.oid);
+      need(row, "Order changed. Refresh the list.");
+      const d = JSON.parse(row.details);
+      const payout = await db
         .prepare("SELECT state FROM service_jobs WHERE cid=? AND kind='refund'")
         .get(id);
       if (payout)
         need(
-          next === "completed" && payout.state === "processed",
+          ["pending", "processed"].includes(payout.state),
           "Check refund status.",
         );
       if (
@@ -190,12 +162,12 @@ export function change(x) {
           (mode === "live" && process.env.ENABLE_REVERSE === "yes"))
       ) {
         need(d.mode === mode && row.status === "delivered", "Check order.");
-        db.prepare(
+        await db.prepare(
           "INSERT INTO service_jobs(cid,kind,state) VALUES(?,'pickup','queued')",
         ).run(id);
       }
       if (next === "completed") {
-        if (d.cod && c.kind === "return" && mode === "live")
+        if (c.kind === "return" && d.cod)
           need(payout?.state === "processed", "Confirm COD payout first.");
         need(
           d.mode === mode &&
@@ -210,18 +182,21 @@ export function change(x) {
         );
         if (c.kind === "exchange") {
           const l = d.lines[c.line];
+          const availableProducts = await products();
           need(
-            products().some(
-              (p) => p.active && p.id === l.id && p.options.includes(c.size),
-            ) &&
-              db
-                .prepare(
-                  "UPDATE stock SET qty=qty-? WHERE sku=? AND variant=? AND qty>=?",
-                )
-                .run(l.units, l.id, c.size, l.units).changes,
+            l &&
+              availableProducts.some(
+                (p) => p.active && p.id === l.id && p.options.includes(c.size),
+              ),
             "Check stock quantities.",
           );
-          db.prepare(
+          const deduction = await db
+            .prepare(
+              "UPDATE stock SET qty=qty-? WHERE sku=? AND variant=? AND qty>=?",
+            )
+            .run(l.units, l.id, c.size, l.units);
+          need(deduction.changes, "Check stock quantities.");
+          await db.prepare(
             "UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?",
           ).run(l.units, l.id, l.variant);
           l.option = l.variant = c.size;
@@ -229,16 +204,16 @@ export function change(x) {
             need(note.trim(), "Enter replacement tracking details.");
             d.tracking = note.trim();
           }
-          db.prepare("UPDATE orders SET details=? WHERE id=?").run(
+          await db.prepare("UPDATE orders SET details=? WHERE id=?").run(
             JSON.stringify(d),
             row.id,
           );
         } else {
           for (const l of d.lines)
-            db.prepare(
+            await db.prepare(
               "UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?",
             ).run(l.units, l.id, l.variant);
-          db.prepare("UPDATE orders SET status=? WHERE id=?").run(
+          await db.prepare("UPDATE orders SET status=? WHERE id=?").run(
             mode !== "demo" && (!d.cod || c.kind === "return")
               ? "refunded"
               : c.kind === "cancel"
@@ -248,36 +223,44 @@ export function change(x) {
           );
         }
       }
-      db.prepare("UPDATE cases SET state=?,note=? WHERE id=?").run(
+      await db.prepare("UPDATE cases SET state=?,note=? WHERE id=?").run(
         next,
         note.trim(),
         id,
       );
-    } else if (action === "note") {
+      return;
+    }
+
+    if (action === "note") {
+      const customer = await db
+        .prepare("SELECT 1 FROM members WHERE role='customer' AND id=?")
+        .get(id);
       need(
         typeof note === "string" &&
           note.length <= 500 &&
-          db
-            .prepare("SELECT 1 FROM members WHERE role='customer' AND id=?")
-            .get(id),
+          customer,
         "Check customer.",
       );
-      db.prepare("INSERT OR REPLACE INTO notes VALUES(?,?)").run(id, note);
-    } else if (action === "purchase") {
+      await db.prepare("INSERT OR REPLACE INTO notes VALUES(?,?)").run(id, note);
+      return;
+    }
+
+    if (action === "purchase") {
       const { supplier, variant, qty, cost } = x;
       need(
         text(supplier, 100) &&
           integer(cost, 10000000) &&
           qty > 0 &&
-          integer(qty * (variant === "roll" ? 2 : 1), 100000) &&
-          db
-            .prepare(
-              "UPDATE stock SET qty=qty+? WHERE sku=? AND variant=? AND qty+?<=100000",
-            )
-            .run(qty, id, variant, qty).changes,
+          integer(qty * (variant === "roll" ? 2 : 1), 100000),
         "Check purchase details.",
       );
-      db.prepare("INSERT INTO purchases VALUES(?,?,?,?,?,?)").run(
+      const stock = await db
+        .prepare(
+          "UPDATE stock SET qty=qty+? WHERE sku=? AND variant=? AND qty+?<=100000",
+        )
+        .run(qty, id, variant, qty);
+      need(stock.changes, "Check purchase details.");
+      await db.prepare("INSERT INTO purchases VALUES(?,?,?,?,?,?)").run(
         now(),
         supplier.trim(),
         id,
@@ -285,23 +268,31 @@ export function change(x) {
         qty,
         cost,
       );
-      db.prepare("INSERT OR REPLACE INTO costs VALUES(?,?)").run(id, cost);
-    } else if (action === "import") {
+      await db.prepare("INSERT OR REPLACE INTO costs VALUES(?,?)").run(id, cost);
+      return;
+    }
+
+    if (action === "import") {
       need(
         Array.isArray(x.rows) && x.rows.length && x.rows.length <= 100,
         "Check CSV rows.",
       );
       for (const row of x.rows) {
+        need(row && typeof row === "object", "Check CSV rows.");
         const { id, name, color, price, weight, type, options, quantity } = row;
         const fabric = type === "fabric";
+        const existing = await db
+          .prepare("SELECT 1 FROM inventory WHERE id=?")
+          .get(id);
         need(
           (fabric || type === "garment") &&
             Array.isArray(options) &&
+            Array.isArray(quantity) &&
             quantity.length === (fabric ? 1 : options.length) &&
-            !db.prepare("SELECT 1 FROM inventory WHERE id=?").get(id),
+            !existing,
           "Check CSV rows.",
         );
-        saveProduct(
+        await saveProduct(
           {
             id,
             name,
@@ -318,17 +309,18 @@ export function change(x) {
           true,
         );
       }
-    } else need(false, "Invalid action.");
+      return;
+    }
+
+    need(false, "Invalid action.");
   });
 }
 
-export function points(uid) {
+export async function points(uid) {
   if (!uid) return 0;
-  const direct = db
-    .prepare(
-      "SELECT status,details FROM orders WHERE json_extract(details,'$.member')=? AND status IN ('pending','paid','cod-review','test-paid','cod-due','packed','shipped','delivered','refunding','refund-review','refund-failed')",
-    )
-    .all(uid);
+  const direct = await db.prepare(
+    "SELECT status,details FROM orders WHERE json_extract(details,'$.member')=? AND status IN ('pending','paid','cod-review','test-paid','cod-due','packed','shipped','delivered','refunding','refund-review','refund-failed')",
+  ).all(uid);
   let total = 0;
   for (const row of direct) {
     const d = JSON.parse(row.details);
@@ -336,10 +328,12 @@ export function points(uid) {
     if (row.status === "delivered")
       total += Math.floor(Math.max(0, d.total - d.shipping) / 100);
   }
-  const friends = db
-    .prepare(
-      "SELECT COUNT(DISTINCT r.member) n FROM referrals r JOIN orders o ON json_extract(o.details,'$.member')=r.member WHERE r.referrer=? AND o.status='delivered'",
-    )
-    .get(uid).n;
+  const friends = (await db.prepare(
+    "SELECT COUNT(DISTINCT r.member) n FROM referrals r JOIN orders o ON json_extract(o.details,'$.member')=r.member WHERE r.referrer=? AND o.status='delivered'",
+  ).get(uid)).n;
   return Math.max(0, total + friends * 25);
 }
+
+const text = (s, max = 160) =>
+  typeof s === "string" && s.trim() && s.length <= max;
+const integer = (s, max) => Number.isInteger(s) && s >= 0 && s <= max;

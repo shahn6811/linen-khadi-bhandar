@@ -12,14 +12,14 @@ test("native admin and buyer delivery, retry, receipts, language, logout", async
     seen = [];
   for (const audience of ["owner", "buyer"])
     assert.ok(
-      push(audience, {
+      (await push(audience, {
         device,
         op: "enable",
         subscription: { expo: "ExpoPushToken[demo_test_" + audience + "]" },
         lang: audience === "owner" ? "en" : "hi",
-      }).enabled,
+      })).enabled,
     );
-  db.exec(`INSERT INTO orders VALUES('a','{"member":"buyer"}','test-paid');UPDATE orders SET status='packed';
+  await db.exec(`INSERT INTO orders VALUES('a','{"member":"buyer"}','test-paid');UPDATE orders SET status='packed';
 INSERT INTO inventory VALUES('item','{"id":"item","active":true,"fabric":true}');
 INSERT INTO stock VALUES('item','roll',10);UPDATE stock SET qty=1;INSERT INTO watches VALUES('buyer','item','2');
 INSERT OR REPLACE INTO stock VALUES('item','roll',2);`);
@@ -27,10 +27,10 @@ INSERT OR REPLACE INTO stock VALUES('item','roll',2);`);
     throw Error("offline");
   });
   assert.ok(
-    db.prepare("select count(*) n from push_jobs where attempts=1").get().n >=
+    (await db.prepare("select count(*) n from push_jobs where attempts=1").get()).n >=
       3,
   );
-  db.exec("UPDATE push_jobs SET retry=0");
+  await db.exec("UPDATE push_jobs SET retry=0");
   await drain(undefined, async (path, [msg]) => {
     assert.equal(path, "send");
     seen.push(msg);
@@ -48,7 +48,7 @@ INSERT OR REPLACE INTO stock VALUES('item','roll',2);`);
       .every((x) => /[ऀ-ॿ]/.test(x.body)),
   );
   assert.ok(seen.every((x) => Object.keys(x.data).join() === "event"));
-  db.exec("UPDATE native_receipts SET due=unixepoch()");
+  await db.exec("UPDATE native_receipts SET due=unixepoch()");
   await receipts(async (path, { ids }) =>
     Object.fromEntries(
       ids.map((id) => [
@@ -57,11 +57,11 @@ INSERT OR REPLACE INTO stock VALUES('item','roll',2);`);
       ]),
     ),
   );
-  assert.equal(db.prepare("select count(*) n from subscriptions").get().n, 0);
-  push("owner", {
+  assert.equal((await db.prepare("select count(*) n from subscriptions").get()).n, 0);
+  await push("owner", {
     device,
     op: "enable",
     subscription: { expo: "ExpoPushToken[demo_test_owner]" },
   });
-  assert.equal(push("owner", { device, op: "disable" }).enabled, false);
+  assert.equal((await push("owner", { device, op: "disable" })).enabled, false);
 });

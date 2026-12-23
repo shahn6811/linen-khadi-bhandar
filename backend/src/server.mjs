@@ -21,28 +21,30 @@ import { storefront } from "./routes/storefront.mjs";
 const [action, id, key, value] = process.argv.slice(2);
 if (online && action)
   throw Error("Use the authenticated dashboard for gateway mode.");
-// assertEnvironment(db, mode);
+// await assertEnvironment(db, mode);
 if (action === "orders")
   console.dir(
-    db
-      .prepare("SELECT * FROM orders")
-      .all()
-      .map((r) => ({ ...r, details: JSON.parse(r.details) })),
+    (await db.prepare("SELECT * FROM orders").all()).map((r) => ({
+      ...r,
+      details: JSON.parse(r.details),
+    })),
     { depth: null },
   );
-else if (action === "refund") refund(id);
+else if (action === "refund") await refund(id);
 else if (action === "stock") {
   if (id) {
     check(
       Number.isSafeInteger(+value * (key === "roll" ? 2 : 1)) && +value >= 0,
     );
     check(
-      db
-        .prepare("UPDATE stock SET qty=? WHERE sku=? AND variant=?")
-        .run(+value, id, key).changes,
+      (
+        await db
+          .prepare("UPDATE stock SET qty=? WHERE sku=? AND variant=?")
+          .run(+value, id, key)
+      ).changes,
     );
   }
-  console.table(db.prepare("SELECT * FROM stock").all());
+  console.table(await db.prepare("SELECT * FROM stock").all());
 } else {
   const files = new Map(
     [
@@ -73,13 +75,15 @@ else if (action === "stock") {
   files.set("/", "index.html");
   files.set("/shop/", "index.html");
   files.set("/admin/", "admin.html");
-  startAutomation();
+  await startAutomation();
   files.set("/admin", "admin.html");
   if (online) {
-    db.exec("UPDATE messages SET delivery='review' WHERE delivery='sending'");
-    db.prepare(
-      "UPDATE orders SET status='packed' WHERE status='submitting'",
-    ).run();
+    await db.exec(
+      "UPDATE messages SET delivery='review' WHERE delivery='sending'",
+    );
+    await db
+      .prepare("UPDATE orders SET status='packed' WHERE status='submitting'")
+      .run();
     const tick = () =>
       Promise.all([dispatch(), sync()]).catch(() =>
         console.error("Reconciliation failed"),
@@ -147,7 +151,7 @@ else if (action === "stock") {
         ) {
           const conf = JSON.parse(readFileSync(permit, "utf8"));
           check(
-            owner() &&
+            (await owner()) &&
               conf.until > Date.now() &&
               conf.login &&
               conf.login === req.headers["tailscale-user-login"] &&
@@ -158,7 +162,7 @@ else if (action === "stock") {
           check(origin ? req.headers.host === new URL(origin).host : local);
         }
 
-        if (discovery(req, res)) return;
+        if (await discovery(req, res)) return;
         if (req.url.startsWith("/api/admin/"))
           return await admin(req, res, send);
         if (
@@ -193,7 +197,7 @@ else if (action === "stock") {
         }
         const bytes =
           f === "index.html"
-            ? metadata(assets.get(key), req.url)
+            ? await metadata(assets.get(key), req.url)
             : assets.get(key);
         if (compress) res.setHeader("Content-Encoding", "gzip");
         res.setHeader("Vary", "Accept-Encoding");
@@ -203,7 +207,6 @@ else if (action === "stock") {
             html: "text/html; charset=utf-8",
             js: "text/javascript",
             css: "text/css",
-
             woff2: "font/woff2",
             svg: "image/svg+xml",
             png: "image/png",
@@ -214,6 +217,7 @@ else if (action === "stock") {
       } catch (e) {
         const operational =
           e.code?.startsWith("ERR_SQLITE") ||
+          e.code?.startsWith("SQLITE_") ||
           (e.code === "ENOENT" && req.url === "/");
         if (operational) console.error("Store request unavailable", e.code);
         res.statusCode = operational ? 503 : 400;
@@ -237,9 +241,9 @@ else if (action === "stock") {
     () => drain().catch(() => console.error("Push queue unavailable")),
     5000,
   ).unref();
-  setInterval(() => {
+  setInterval(async () => {
     try {
-      cleanMailbox();
+      await cleanMailbox();
     } catch {
       console.error("Mailbox unavailable");
     }

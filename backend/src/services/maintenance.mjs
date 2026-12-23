@@ -9,10 +9,10 @@ const run = promisify(execFile);
 let running = false;
 export async function daily() {
   if (database === ":memory:" || running) return;
-  db.exec("DELETE FROM carts WHERE touched<unixepoch()-2592000");
-  const previous = db
+  await db.exec("DELETE FROM carts WHERE touched<unixepoch()-2592000");
+  const previous = (await db
     .prepare("SELECT value FROM runtime WHERE key='lastBackup'")
-    .get()?.value;
+    .get())?.value;
   if (previous && Date.now() - Date.parse(previous) < 86400000) return;
   running = true;
   try {
@@ -24,10 +24,10 @@ export async function daily() {
         env: { ...process.env, SHOP_DB: database, LKB_DAILY: "1" },
       },
     );
-    db.prepare("INSERT OR REPLACE INTO runtime VALUES('lastBackup',?)").run(
+    await db.prepare("INSERT OR REPLACE INTO runtime VALUES('lastBackup',?)").run(
       new Date().toISOString(),
     );
-    db.exec("DELETE FROM runtime WHERE key='backupError'");
+    await db.exec("DELETE FROM runtime WHERE key='backupError'");
     const dir = join(dirname(database), "backups");
     for (const name of readdirSync(dir)
       .filter((s) => /^daily-\d{13}-[0-9a-f]{8}\.sqlite$/.test(s))
@@ -36,7 +36,7 @@ export async function daily() {
       .slice(7))
       unlinkSync(join(dir, name));
   } catch {
-    db.prepare("INSERT OR REPLACE INTO runtime VALUES('backupError',?)").run(
+    await db.prepare("INSERT OR REPLACE INTO runtime VALUES('backupError',?)").run(
       new Date().toISOString(),
     );
     console.error("Daily backup failed");

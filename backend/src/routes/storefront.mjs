@@ -22,7 +22,7 @@ import { lookup, sync, order, payment } from "../services/orders.mjs";
 
 export async function storefront(req, res, send) {
   if (req.method === "GET" && req.url.startsWith("/api/google/"))
-    return google(req, res);
+    return await google(req, res);
   if (req.url === "/webhooks/razorpay" && online && req.method === "POST") {
     let size = 0,
       chunks = [];
@@ -34,21 +34,21 @@ export async function storefront(req, res, send) {
     check(
       signedEvent(Buffer.concat(chunks), req.headers["x-razorpay-signature"]),
     );
-    sync().catch(() => console.error("Reconciliation failed"));
+    await sync().catch(() => console.error("Reconciliation failed"));
     return send({ ok: true });
   }
   if (req.url === "/health") {
-    const ok = !db
+    const ok = !(await db
       .prepare(
         "SELECT 1 FROM runtime WHERE key='backupError' UNION ALL SELECT 1 FROM push_jobs WHERE attempts>=5 UNION ALL SELECT 1 FROM emails WHERE sent=0 AND attempts>=10 UNION ALL SELECT 1 FROM orders WHERE status IN ('refund-review','refund-failed') OR (status='packed' AND json_extract(details,'$.shipment.review')=1) OR (status='pending' AND unixepoch(json_extract(details,'$.date'))<unixepoch()-3600) LIMIT 1",
       )
-      .get();
+      .get());
     res.statusCode = ok ? 200 : 503;
     return send({ ok });
   }
 
   if (req.url.startsWith("/api/delivery?")) {
-    const { pins, features } = settings(),
+    const { pins, features } = await settings(),
       params = new URL(req.url, "http://localhost").searchParams,
       pin = params.get("pin"),
       grams = Number(params.get("grams"));
@@ -78,23 +78,23 @@ export async function storefront(req, res, send) {
     return send(await quotes.get(key).result);
   }
   if (req.url === "/api/settings")
-    return send(customerSettings(storefrontProducts()));
+    return send(await customerSettings(await storefrontProducts()));
   if (req.url === "/api/storefront") {
-    const etag = '"' + mode + "-" + revision() + '"';
+    const etag = '"' + mode + "-" + (await revision()) + '"';
     res.setHeader("ETag", etag);
     if (req.headers["if-none-match"] === etag) {
       res.statusCode = 304;
       return res.end();
     }
-    const ratings = published();
-    const products = storefrontProducts().map((p) => ({
+    const ratings = await published();
+    const products = (await storefrontProducts()).map((p) => ({
       ...p,
       reviews: ratings.get(p.id) || [],
     }));
-    return send({ settings: customerSettings(products), products });
+    return send({ settings: await customerSettings(products), products });
   }
   if (req.url.startsWith("/api/status/")) {
-    const row = lookup(req.url.slice(12));
+    const row = await lookup(req.url.slice(12));
     check(row);
     const d = JSON.parse(row.details);
     return send({
@@ -128,7 +128,7 @@ export async function storefront(req, res, send) {
     });
   }
   if (req.url.startsWith("/photos/")) {
-    const photo = db
+    const photo = await db
       .prepare(
         "SELECT image FROM photos WHERE id=? AND NOT EXISTS(SELECT 1 FROM review_media rm JOIN reviews USING(member,sku) WHERE rm.photo=photos.id AND status<>'approved')",
       )
@@ -143,7 +143,7 @@ export async function storefront(req, res, send) {
   }
 
   if (req.method === "GET" && req.url === "/api/products")
-    return send(storefrontProducts());
+    return send(await storefrontProducts());
   if (
     req.method === "POST" &&
     ["/api/member", "/api/coupon", "/api/orders"].includes(req.url)
@@ -164,18 +164,22 @@ export async function storefront(req, res, send) {
     if (req.url === "/api/member") {
       if (["otpStart", "otpFinish"].includes(data.action)) {
         check(
-          settings().features.emailLogin && !customer(req),
+          (await settings()).features.emailLogin && !(await customer(req)),
           "Check sign-in status.",
         );
         const value = await emailAccess(data);
         return send(
           data.action === "otpStart"
             ? value
-            : memberData(signCustomer(req, res, value), { action: "session" }),
+            : await memberData(await signCustomer(req, res, value), {
+                action: "session",
+              }),
         );
       }
-      if (data.action === "push") return send(push(customer(req), data));
-      if (data.action === "logout") disconnect(customer(req), data.device);
+      if (data.action === "push")
+        return send(await push(await customer(req), data));
+      if (data.action === "logout")
+        await disconnect(await customer(req), data.device);
     }
     if (
       req.url === "/api/member" &&
@@ -183,22 +187,25 @@ export async function storefront(req, res, send) {
         data.action,
       )
     )
-      return send(await recovery(customer(req), data));
+      return send(await recovery(await customer(req), data));
 
     if (req.url === "/api/member")
-      return send(memberData(await identity(req, res, data), data));
+      return send(await memberData(await identity(req, res, data), data));
     if (req.url === "/api/coupon") {
-      check(settings().features.coupons, "Coupons are currently unavailable.");
-      return send({ discount: discount(data.code, data.subtotal) });
+      check(
+        (await settings()).features.coupons,
+        "Coupons are currently unavailable.",
+      );
+      return send({ discount: await discount(data.code, data.subtotal) });
     }
-    const member = customer(req);
+    const member = await customer(req);
     check(
       (data.accountId ?? null) === member,
       "Check sign-in and refresh the page before ordering.",
     );
     const payload = { ...data, member };
     if (online) return send(await payment(payload));
-    return send(order(payload));
+    return send(await order(payload));
   }
 
   res.statusCode = 404;

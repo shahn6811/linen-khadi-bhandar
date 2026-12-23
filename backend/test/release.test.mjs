@@ -35,7 +35,7 @@ const { codeAt, verifiedStep, encodeKey, readKey } =
   await import("../src/services/totp.mjs");
 const key = randomBytes(20);
 writeFileSync(keyFile, encodeKey(key), { mode: 0o600 });
-const { db } = await import("../src/db.mjs");
+const { db, client } = await import("../src/db.mjs");
 const { liveChecks, assertEnvironment } = await import("../src/launch.mjs");
 const { payment, sync, lookup, operations, updateOrder } =
   await import("../src/services/orders.mjs");
@@ -44,7 +44,7 @@ const { authenticate, history } = await import("../src/services/access.mjs");
 const { scryptSync } = await import("node:crypto");
 const password = randomUUID(),
   salt = randomUUID();
-db.prepare("INSERT INTO owner VALUES(1,?,?)").run(
+await db.prepare("INSERT INTO owner VALUES(1,?,?)").run(
   salt,
   scryptSync(password, salt, 64),
 );
@@ -59,15 +59,15 @@ const product = {
   color: "Blue",
   image: "/photos/test",
 };
-db.prepare("INSERT INTO inventory VALUES(?,?)").run(
+await db.prepare("INSERT INTO inventory VALUES(?,?)").run(
   product.id,
   JSON.stringify(product),
 );
-db.prepare("INSERT INTO photos VALUES(?,?)").run(
+await db.prepare("INSERT INTO photos VALUES(?,?)").run(
   product.image,
   Buffer.from("test stub"),
 );
-db.prepare("INSERT INTO stock VALUES(?,?,?)").run(product.id, "M", 4);
+await db.prepare("INSERT INTO stock VALUES(?,?,?)").run(product.id, "M", 4);
 const basket = () => ({
   requestId: randomUUID(),
   name: "Buyer",
@@ -82,10 +82,16 @@ const basket = () => ({
   shipping: 30,
   items: [{ id: "DEMO", price: 700, option: "M", qty: 2 }],
 });
-const qty = () => products()[0].stock.M;
-test.after(() => {
-  db.close();
-  rmSync(temp, { recursive: true, force: true });
+const qty = async () => (await products())[0].stock.M;
+test.after(async () => {
+  await client.close();
+  try {
+    rmSync(temp, { recursive: true, force: true });
+  } catch (error) {
+    // The local libsql native driver can retain the SQLite file handle until
+    // its test worker exits on Windows; the OS will then reclaim this temp dir.
+    if (!["EBUSY", "EPERM"].includes(error.code)) throw error;
+  }
 });
 test("authenticator interoperates with RFC 6238 and enrollment round trips", () => {
   assert.equal(codeAt(Buffer.from("12345678901234567890"), 1), "287082");
@@ -117,38 +123,38 @@ test("existing owner signs in with the second factor, upgrades storage and recor
     },
   );
   assert.ok(result.signed && result.mfa);
-  assert.equal(history()[0].event, "Signed in");
-  assert.deepEqual(Object.keys(history()[0]), ["at", "event", "reference"]);
-  assert.ok(db.prepare("SELECT salt FROM owner").get().salt.startsWith("v2:"));
+  assert.equal((await history())[0].event, "Signed in");
+  assert.deepEqual(Object.keys((await history())[0]), ["at", "event", "reference"]);
+  assert.ok((await db.prepare("SELECT salt FROM owner").get()).salt.startsWith("v2:"));
 });
-test("read-only live preflight identifies missing launch inputs and pins the database after approval", () => {
+test("read-only live preflight identifies missing launch inputs and pins the database after approval", async () => {
   assert.ok(
-    liveChecks(db).some((c) => !c.ok && c.label.includes("Seller details")),
+    (await liveChecks(db)).some((c) => !c.ok && c.label.includes("Seller details")),
   );
-  db.prepare("INSERT OR REPLACE INTO runtime VALUES('policy',?)").run(
+  await db.prepare("INSERT OR REPLACE INTO runtime VALUES('policy',?)").run(
     JSON.stringify({ seller: "Test seller" }),
   );
-  db.exec("UPDATE stock SET qty=0");
+  await db.exec("UPDATE stock SET qty=0");
   assert.ok(
-    liveChecks(db).some((c) => !c.ok && c.label.includes("purchasable")),
+    (await liveChecks(db)).some((c) => !c.ok && c.label.includes("purchasable")),
   );
-  assert.throws(() => assertEnvironment(db, "live"), /purchasable/);
-  db.exec("UPDATE stock SET qty=4");
-  const missing = liveChecks(db, {
+  await assert.rejects(assertEnvironment(db, "live"), /purchasable/);
+  await db.exec("UPDATE stock SET qty=4");
+  const missing = await liveChecks(db, {
     ...process.env,
     ADMIN_TOTP_FILE: "",
     LAUNCH_APPROVED: "no",
   });
   assert.equal(missing.filter((c) => !c.ok).length, 2);
   assert.deepEqual(
-    liveChecks(db).filter((c) => !c.ok),
+    (await liveChecks(db)).filter((c) => !c.ok),
     [],
   );
-  assertEnvironment(db, "live");
-  db.exec("UPDATE stock SET qty=0");
-  assert.doesNotThrow(() => assertEnvironment(db, "live"));
-  db.exec("UPDATE stock SET qty=4");
-  assert.throws(() => assertEnvironment(db, "demo"), /separate database/);
+  await assertEnvironment(db, "live");
+  await db.exec("UPDATE stock SET qty=0");
+  await assert.doesNotReject(assertEnvironment(db, "live"));
+  await db.exec("UPDATE stock SET qty=4");
+  await assert.rejects(assertEnvironment(db, "demo"), /separate database/);
 });
 test("changed terms, unavailable PIN and courier downtime prevent payment and preserve stock", async (t) => {
   let courierOnline = true;
@@ -162,7 +168,7 @@ test("changed terms, unavailable PIN and courier downtime prevent payment and pr
   await assert.rejects(payment(basket()), /No courier/);
   courierOnline = false;
   await assert.rejects(payment(basket()), /availability/);
-  assert.equal(qty(), 4);
+  assert.equal(await qty(), 4);
 });
 test("recover ambiguous payment by reference, reconcile once, queue mail and create one prepaid parcel", async (t) => {
   const input = basket();
@@ -208,10 +214,10 @@ test("recover ambiguous payment by reference, reconcile once, queue mail and cre
   });
   const r = await payment(input);
   assert.ok(r.processing);
-  assert.equal(qty(), 2);
+  assert.equal(await qty(), 2);
   assert.equal(weight, "0.47");
   assert.deepEqual(await payment(input), r);
-  db.prepare(
+  await db.prepare(
     "UPDATE orders SET details=json_set(details,'$.date',?) WHERE id=?",
   ).run(new Date(Date.now() - 140000).toISOString(), r.id);
   await sync();
@@ -221,9 +227,9 @@ test("recover ambiguous payment by reference, reconcile once, queue mail and cre
   link.amount_paid = link.amount;
   await sync();
   await sync();
-  assert.equal(lookup(r.id).status, "paid");
+  assert.equal((await lookup(r.id)).status, "paid");
   assert.equal(mail, 1);
-  updateOrder({ id: r.id, status: "paid", next: "packed" });
+  await updateOrder({ id: r.id, status: "paid", next: "packed" });
   const parcel = {
     id: r.id,
     task: "shipment",
@@ -232,7 +238,7 @@ test("recover ambiguous payment by reference, reconcile once, queue mail and cre
   await operations(parcel);
   await assert.rejects(operations(parcel), /shipment/);
   assert.equal(parcels, 1);
-  assert.equal(qty(), 2);
+  assert.equal(await qty(), 2);
 });
 test("confirmed expired payment restores reserved stock once", async (t) => {
   let link;
@@ -251,11 +257,11 @@ test("confirmed expired payment restores reserved stock once", async (t) => {
     return Response.json(link);
   });
   const r = await payment(basket());
-  assert.equal(qty(), 0);
+  assert.equal(await qty(), 0);
   await sync();
   await sync();
-  assert.equal(lookup(r.id).status, "expired");
-  assert.equal(qty(), 2);
+  assert.equal((await lookup(r.id)).status, "expired");
+  assert.equal(await qty(), 2);
 });
 
 test("live COD verification, duplicate submit, opted-in messages, tracking, returns and referral", async (t) => {
@@ -327,7 +333,7 @@ test("live COD verification, duplicate submit, opted-in messages, tracking, retu
     assert.match(url, /cod=1/);
     return Response.json({ data: { available_courier_companies: [{}] } });
   });
-  change({
+  await change({
     action: "policy",
     seller: "Test owner",
     tax: 0,
@@ -344,23 +350,21 @@ test("live COD verification, duplicate submit, opted-in messages, tracking, retu
     whatsappOptIn: "yes",
   };
   await assert.rejects(payment(input), /eligibility/);
-  db.prepare("INSERT INTO verified_emails VALUES(?,?,?)").run(
+  await db.prepare("INSERT INTO verified_emails VALUES(?,?,?)").run(
     "buyer",
     input.email,
     "today",
   );
-  db.exec("INSERT INTO referrals VALUES('buyer','friend')");
+  await db.exec("INSERT INTO referrals VALUES('buyer','friend')");
   const { id } = await payment(input);
   assert.equal((await payment(input)).id, id);
-  assert.equal(lookup(id).status, "cod-review");
-  assert.throws(() =>
-    updateOrder({ id, status: "cod-review", next: "packed" }),
-  );
+  assert.equal((await lookup(id)).status, "cod-review");
+  await assert.rejects(updateOrder({ id, status: "cod-review", next: "packed" }));
   await dispatch();
   await dispatch();
   assert.equal(sent, 1);
   assert.ok(
-    db
+    await db
       .prepare(
         "SELECT 1 FROM orders WHERE status='shipped' AND json_extract(details,'$.tracking') LIKE 'X123%'",
       )
@@ -372,17 +376,17 @@ test("live COD verification, duplicate submit, opted-in messages, tracking, retu
     ["packed", "shipped"],
     ["shipped", "delivered"],
   ])
-    updateOrder({ id, status, next, tracking: "T123" });
-  assert.equal(points("buyer"), 14);
-  assert.equal(points("friend"), 25);
-  request("buyer", { id, kind: "return", reason: "Size" });
-  const cid = db.prepare("SELECT id FROM cases WHERE oid=?").get(id).id;
+    await updateOrder({ id, status, next, tracking: "T123" });
+  assert.equal(await points("buyer"), 14);
+  assert.equal(await points("friend"), 25);
+  await request("buyer", { id, kind: "return", reason: "Size" });
+  const cid = (await db.prepare("SELECT id FROM cases WHERE oid=?").get(id)).id;
   const { manage } = await import("../src/services/management.mjs");
   const { automate } = await import("../src/services/automation.mjs");
   await manage({ action: "case", id: cid, next: "approved" });
   assert.equal(bookings, 1);
   assert.equal(
-    db.prepare("SELECT state FROM service_jobs WHERE cid=?").get(cid).state,
+    (await db.prepare("SELECT state FROM service_jobs WHERE cid=?").get(cid)).state,
     "scheduled",
   );
   const cmd = { action: "codRefund", id: cid, inspected: true };
@@ -390,28 +394,28 @@ test("live COD verification, duplicate submit, opted-in messages, tracking, retu
   await manage(cmd);
   await assert.rejects(manage(cmd));
   assert.equal(links, 1);
-  assert.equal(qty(), 0);
-  assert.equal(lookup(id).status, "delivered");
-  db.exec("UPDATE service_jobs SET updated=0");
+  assert.equal(await qty(), 0);
+  assert.equal((await lookup(id)).status, "delivered");
+  await db.exec("UPDATE service_jobs SET updated=0");
   await automate();
   await automate();
   assert.equal(links, 1);
   assert.equal(bookings, 1);
-  assert.equal(qty(), 2);
-  assert.equal(points("friend"), 0);
-  assert.equal(lookup(id).status, "refunded");
-  assert.throws(() => change({ action: "case", id: cid, next: "completed" }));
+  assert.equal(await qty(), 2);
+  assert.equal(await points("friend"), 0);
+  assert.equal((await lookup(id)).status, "refunded");
+  await assert.rejects(change({ action: "case", id: cid, next: "completed" }));
 });
 test("private cart recovery and Merchant XML variants", async () => {
   const { merchantFeed } = await import("../src/services/discovery.mjs");
   const { memberData } = await import("../src/services/members.mjs");
   const user = { id: "buyer", role: "customer", username: "customer" };
   const items = [{ id: "DEMO", option: "M", qty: 1 }];
-  memberData(user, { action: "cart", accountId: "buyer", items });
-  db.exec("UPDATE carts SET touched=unixepoch()-1801");
-  assert.deepEqual(memberData(user, { action: "session" }).savedCart, items);
+  await memberData(user, { action: "cart", accountId: "buyer", items });
+  await db.exec("UPDATE carts SET touched=unixepoch()-1801");
+  assert.deepEqual((await memberData(user, { action: "session" })).savedCart, items);
   assert.deepEqual(
-    memberData({ ...user, id: "other" }, { action: "session" }).savedCart,
+    (await memberData({ ...user, id: "other" }, { action: "session" })).savedCart,
     [],
   );
   const p = {
@@ -435,9 +439,9 @@ test("private cart recovery and Merchant XML variants", async () => {
 
 test("prepaid return requires settled refund, exchange requires available replacement and dispatch note", async () => {
   const { change, request } = await import("../src/services/operations.mjs");
-  const make = (kind) => {
+  const make = async (kind) => {
     const id = randomUUID();
-    db.prepare("INSERT INTO orders VALUES(?,?,'delivered')").run(
+    await db.prepare("INSERT INTO orders VALUES(?,?,'delivered')").run(
       id,
       JSON.stringify({
         member: "case-user",
@@ -447,28 +451,28 @@ test("prepaid return requires settled refund, exchange requires available replac
         lines: [{ id: "DEMO", option: "M", variant: "M", qty: 1, units: 1 }],
       }),
     );
-    request("case-user", { id, kind, reason: "Size", size: "L", line: 0 });
-    const c = db.prepare("SELECT id FROM cases WHERE oid=?").get(id);
-    change({ action: "case", id: c.id, next: "approved" });
+    await request("case-user", { id, kind, reason: "Size", size: "L", line: 0 });
+    const c = await db.prepare("SELECT id FROM cases WHERE oid=?").get(id);
+    await change({ action: "case", id: c.id, next: "approved" });
     return [
       id,
-      (note) => change({ action: "case", id: c.id, next: "completed", note }),
+      async (note) => change({ action: "case", id: c.id, next: "completed", note }),
     ];
   };
-  const old = qty();
-  const [id, complete] = make("return");
-  assert.throws(() => complete("received"));
-  assert.equal(qty(), old);
-  db.prepare("UPDATE orders SET status='refunded' WHERE id=?").run(id);
-  complete("received");
-  assert.equal(qty(), old + 1);
-  db.exec("INSERT INTO stock VALUES('DEMO','L',1)");
-  const [second, replace] = make("exchange");
-  assert.throws(() => replace(""));
-  assert.equal(products()[0].stock.L, 1);
-  replace("Courier QA123");
-  assert.equal(products()[0].stock.L, 0);
-  assert.equal(JSON.parse(lookup(second).details).tracking, "Courier QA123");
+  const old = await qty();
+  const [id, complete] = await make("return");
+  await assert.rejects(complete("received"));
+  assert.equal(await qty(), old);
+  await db.prepare("UPDATE orders SET status='refunded' WHERE id=?").run(id);
+  await complete("received");
+  assert.equal(await qty(), old + 1);
+  await db.exec("INSERT INTO stock VALUES('DEMO','L',1)");
+  const [second, replace] = await make("exchange");
+  await assert.rejects(replace(""));
+  assert.equal((await products())[0].stock.L, 1);
+  await replace("Courier QA123");
+  assert.equal((await products())[0].stock.L, 0);
+  assert.equal(JSON.parse((await lookup(second)).details).tracking, "Courier QA123");
 });
 
 test("uncertain refund creation never resends and only matching receipts reconcile", async (t) => {
@@ -476,7 +480,7 @@ test("uncertain refund creation never resends and only matching receipts reconci
     await import("../src/services/automation.mjs");
   const { request, change } = await import("../src/services/operations.mjs");
   const oid = randomUUID();
-  db.prepare("INSERT INTO orders VALUES(?,?,'delivered')").run(
+  await db.prepare("INSERT INTO orders VALUES(?,?,'delivered')").run(
     oid,
     JSON.stringify({
       mode: "live",
@@ -488,10 +492,10 @@ test("uncertain refund creation never resends and only matching receipts reconci
       lines: [{ id: "DEMO", variant: "M", units: 1 }],
     }),
   );
-  request("buyer", { id: oid, kind: "return", reason: "Fixture" });
-  const id = db.prepare("SELECT id FROM cases WHERE oid=?").get(oid).id;
+  await request("buyer", { id: oid, kind: "return", reason: "Fixture" });
+  const id = (await db.prepare("SELECT id FROM cases WHERE oid=?").get(oid)).id;
   process.env.ENABLE_REVERSE = "no";
-  change({ action: "case", id, next: "approved" });
+  await change({ action: "case", id, next: "approved" });
   let posts = 0;
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     if (opts.method === "POST") {
@@ -508,28 +512,28 @@ test("uncertain refund creation never resends and only matching receipts reconci
     });
   });
   const cmd = { id, inspected: true };
-  const stock = qty();
+  const stock = await qty();
   await refundRequest(cmd);
   await automate();
   await assert.rejects(refundRequest(cmd));
   await refundRequest({ ...cmd, reference: "poutlk_check" });
   assert.equal(posts, 1);
-  assert.equal(qty(), stock);
+  assert.equal(await qty(), stock);
   assert.equal(
-    db
+    (await db
       .prepare("SELECT state FROM service_jobs WHERE cid=? AND kind='refund'")
-      .get(id).state,
+      .get(id)).state,
     "review",
   );
-  assert.equal(lookup(oid).status, "delivered");
+  assert.equal((await lookup(oid)).status, "delivered");
 });
 test("cart mail adapter receives only opted-in verified address once", async (t) => {
   const { reminders } = await import("../src/services/automation.mjs");
   process.env.ENABLE_CART_EMAIL = "yes";
-  db.exec(
+  await db.exec(
     "INSERT INTO verified_emails VALUES('cartuser','cart@example.test','today');INSERT INTO cart_consent(member,email,lang,since) VALUES('cartuser','cart@example.test','en',unixepoch()-4000)",
   );
-  db.prepare("INSERT INTO carts VALUES('cartuser',?,unixepoch()-2000)").run(
+  await db.prepare("INSERT INTO carts VALUES('cartuser',?,unixepoch()-2000)").run(
     JSON.stringify([{ id: "DEMO", option: "M", qty: 1 }]),
   );
   const calls = [];
@@ -560,8 +564,8 @@ test("Google Gmail callback and verified email access keep a single customer ide
       end() {},
     };
   const email = "account@gmail.com";
-  const existing = signCustomer({ headers: {} }, res, email);
-  db.prepare("INSERT INTO orders VALUES(?,?,'paid')").run(
+  const existing = await signCustomer({ headers: {} }, res, email);
+  await db.prepare("INSERT INTO orders VALUES(?,?,'paid')").run(
     randomUUID(),
     JSON.stringify({
       member: existing.id,
@@ -593,10 +597,10 @@ test("Google Gmail callback and verified email access keep a single customer ide
   await authenticate();
   assert.equal(headers.Location, "/shop/?auth=success");
   assert.equal(
-    customer({ headers: { cookie: headers["Set-Cookie"].split(";")[0] } }),
+    await customer({ headers: { cookie: headers["Set-Cookie"].split(";")[0] } }),
     existing.id,
   );
-  assert.equal(memberData(existing, { action: "session" }).orders.length, 1);
+  assert.equal((await memberData(existing, { action: "session" })).orders.length, 1);
   verified = false;
   await authenticate();
   assert.equal(headers.Location, "/shop/?auth=failed");

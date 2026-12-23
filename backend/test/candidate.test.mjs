@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-test("clean store carries costs and receipt settings, excludes preview data and checks cut length", (t) => {
+test("clean store carries costs and receipt settings, excludes preview data and checks cut length", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "lkb-clean-"));
   const from = join(dir, "from.sqlite"),
     to = join(dir, "candidate.sqlite");
@@ -19,7 +19,7 @@ test("clean store carries costs and receipt settings, excludes preview data and 
     dest?.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  initialize(src);
+  await initialize(src);
   src.prepare("INSERT INTO runtime VALUES('policy',?)").run(
     JSON.stringify({
       seller: "Fixture",
@@ -51,7 +51,7 @@ test("clean store carries costs and receipt settings, excludes preview data and 
     src.prepare("INSERT INTO stock VALUES(?,'roll',2)").run(id);
     src.prepare("INSERT INTO costs VALUES(?,200)").run(id);
   }
-  assert.deepEqual(readiness(src).issues, [{ id: "real", reasons: ["Stock"] }]);
+  assert.deepEqual((await readiness(src)).issues, [{ id: "real", reasons: ["Stock"] }]);
   src.exec("UPDATE stock SET qty=2.5");
   src.close();
   execFileSync(
@@ -63,7 +63,7 @@ test("clean store carries costs and receipt settings, excludes preview data and 
     { env: { ...process.env, SHOP_DB: from } },
   );
   dest = new DatabaseSync(to, { readOnly: true });
-  assert.equal(readiness(dest).ready, 1);
+  assert.equal((await readiness(dest)).ready, 1);
   for (const table of ["inventory", "photos", "costs", "stock"])
     assert.equal(dest.prepare("SELECT count(*) n FROM " + table).get().n, 1);
   assert.equal(

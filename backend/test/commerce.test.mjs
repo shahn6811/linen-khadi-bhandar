@@ -11,12 +11,15 @@ const { order, lookup, updateOrder, refund } =
   await import("../src/services/orders.mjs");
 const { products } = await import("../src/services/catalog.mjs");
 const { parcel } = await import("../src/integrations/providers.mjs");
-seed(db);
-db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(
+await seed(db);
+await db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(
   JSON.stringify({ features: { coupons: true } }),
 );
-const product = (id) => products().find((p) => p.id === id);
-const row = (id) => ({ ...product(id), original: product(id).stock, cost: 75 });
+const product = async (id) => (await products()).find((p) => p.id === id);
+const row = async (id) => {
+  const p = await product(id);
+  return { ...p, original: p.stock, cost: 75 };
+};
 const coupon = {
   action: "coupon",
   code: "SAVE15",
@@ -38,8 +41,8 @@ const basket = {
   items: [{ id: "LKB101", price: 680, option: "1.5", qty: 1 }],
 };
 test("bulk stock and price updates roll back together on stale data", async () => {
-  const first = row("LKB101"),
-    other = row("LKB102");
+  const first = await row("LKB101"),
+    other = await row("LKB102");
   await assert.rejects(
     manage({
       action: "bulk",
@@ -50,20 +53,20 @@ test("bulk stock and price updates roll back together on stale data", async () =
     }),
     /changed/,
   );
-  assert.equal(product(first.id).price, 680);
-  assert.equal(product(first.id).stock.roll, 15);
+  assert.equal((await product(first.id)).price, 680);
+  assert.equal((await product(first.id)).stock.roll, 15);
   await manage({ action: "bulk", rows: [first, other] });
-  assert.equal(product(first.id).version, 2);
-  assert.equal(product(other.id).version, 2);
+  assert.equal((await product(first.id)).version, 2);
+  assert.equal((await product(other.id)).version, 2);
 });
 test("coupon thresholds, stale totals, expiry, reserved units, captured cost and refund", async () => {
   await manage(coupon);
-  assert.throws(() => discount("SAVE15", 320), /Minimum/);
-  assert.throws(() => order({ ...basket, discount: 160 }), /coupon/);
-  assert.equal(product("LKB101").stock.roll, 15);
-  const result = order(basket);
+  await assert.rejects(discount("SAVE15", 320), /Minimum/);
+  await assert.rejects(order({ ...basket, discount: 160 }), /coupon/);
+  assert.equal((await product("LKB101")).stock.roll, 15);
+  const result = await order(basket);
   assert.equal(result.total, 867);
-  const details = JSON.parse(lookup(result.id).details);
+  const details = JSON.parse((await lookup(result.id)).details);
   assert.equal(details.lines[0].unitCost, 75);
   const shipment = parcel(result.id, details, {
     length: 20,
@@ -75,55 +78,49 @@ test("coupon thresholds, stale totals, expiry, reserved units, captured cost and
     shipment.sub_total - shipment.total_discount + shipment.shipping_charges,
     result.total,
   );
-  refund(result.id);
-  assert.equal(product("LKB101").stock.roll, 15);
-  db.prepare("UPDATE promotions SET expires=?").run("2020-01-01");
-  assert.throws(() => order(basket), /expired/);
+  await refund(result.id);
+  assert.equal((await product("LKB101")).stock.roll, 15);
+  await db.prepare("UPDATE promotions SET expires=?").run("2020-01-01");
+  await assert.rejects(order(basket), /expired/);
   await manage(coupon);
 });
 test("addresses are private and delivery precedes moderation", async () => {
   const other = { ...user, id: "second" };
-  const mine = memberData(user, { ...basket, action: "address" });
+  const mine = await memberData(user, { ...basket, action: "address" });
   assert.equal(mine.addresses.length, 1);
-  assert.equal(memberData(other, { action: "session" }).addresses.length, 0);
-  const { id } = order(basket);
+  assert.equal((await memberData(other, { action: "session" })).addresses.length, 0);
+  const { id } = await order(basket);
   const review = {
     action: "review",
     id: "LKB101",
     stars: 5,
     body: "Good texture",
   };
-  assert.throws(() => memberData(user, review), /delivered/);
+  await assert.rejects(memberData(user, review), /delivered/);
   for (const next of ["packed", "shipped", "delivered"])
-    updateOrder({ id, status: lookup(id).status, next, tracking: "Practice" });
-  memberData(user, review);
-  assert.equal(published().size, 0);
-  assert.throws(() => memberData(other, review), /delivered/);
+    await updateOrder({ id, status: (await lookup(id)).status, next, tracking: "Practice" });
+  const savedReview = await memberData(user, review);
+  assert.equal((await published()).size, 0);
+  await assert.rejects(memberData(other, review), /delivered/);
   const mod = {
     action: "moderate",
     member: user.id,
     id: review.id,
-    at: dashboard().reviews[0].at,
+    at: savedReview.reviews.find((entry) => entry.sku === review.id).at,
     status: "approved",
   };
   await manage(mod);
-  assert.equal(published().get(review.id)[0].stars, 5);
+  assert.equal((await published()).get(review.id)[0].stars, 5);
   await manage({ ...mod, status: "hidden" });
-  assert.equal(published().size, 0);
+  assert.equal((await published()).size, 0);
 });
-test("stock and dispatch workspaces expose different controls", () => {
+test("stock and dispatch workspaces expose different controls", async () => {
   const staff = { username: "test", role: "stock" };
-  const stock = teamData(staff, { action: "session" });
+  const stock = await teamData(staff, { action: "session" });
   assert.equal(stock.orders, undefined);
   assert.equal(stock.products[0].price, undefined);
   const dispatch = { ...staff, role: "dispatch" };
-  assert.equal(teamData(dispatch, { action: "session" }).products, undefined);
-  assert.throws(
-    () => teamData(dispatch, { action: "bulk", rows: [row("LKB102")] }),
-    /role/,
-  );
-  assert.throws(
-    () => teamData(staff, { action: "dispatch", next: "packed" }),
-    /role/,
-  );
+  assert.equal((await teamData(dispatch, { action: "session" })).products, undefined);
+  await assert.rejects(async () => teamData(dispatch, { action: "bulk", rows: [await row("LKB102")] }), /role/);
+  await assert.rejects(teamData(staff, { action: "dispatch", next: "packed" }), /role/);
 });

@@ -22,7 +22,7 @@ if (!items.length) throw Error("Add at least one real product first.");
 mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
 const staging = target + "." + randomUUID() + ".partial";
 const dest = new DatabaseSync(staging);
-initialize(dest);
+await initialize(dest);
 dest.exec("BEGIN IMMEDIATE");
 function copyPhoto(id) {
   const row = source.prepare("SELECT image FROM photos WHERE id=?").get(id);

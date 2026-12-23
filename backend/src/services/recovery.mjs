@@ -36,8 +36,8 @@ function digest(id, value) {
     .update(id + "|" + value)
     .digest();
 }
-export function verifiedEmail(id) {
-  return db.prepare("SELECT email FROM verified_emails WHERE member=?").get(id)
+export async function verifiedEmail(id) {
+  return (await db.prepare("SELECT email FROM verified_emails WHERE member=?").get(id))
     ?.email;
 }
 function discard(key) {
@@ -149,12 +149,14 @@ function verifyCode(key, email, code) {
   discard(key);
   return entry;
 }
-const findByName = db.prepare(
-  "SELECT * FROM members WHERE role='customer' AND username=?",
-);
-const findById = db.prepare(
-  "SELECT * FROM members WHERE role='customer' AND id=?",
-);
+const findByName = async (name) =>
+  await db
+    .prepare("SELECT * FROM members WHERE role='customer' AND username=?")
+    .get(name);
+const findById = async (id) =>
+  await db
+    .prepare("SELECT * FROM members WHERE role='customer' AND id=?")
+    .get(id);
 export async function recovery(uid, input) {
   purge();
   const { action, code, password } = input;
@@ -174,7 +176,7 @@ export async function recovery(uid, input) {
   const name = String(input.username || "")
     .trim()
     .toLowerCase();
-  const user = verify ? findById.get(uid) : findByName.get(name);
+  const user = await (verify ? findById(uid) : findByName(name));
   const purpose = verify ? "verify" : "reset",
     key = purpose + ":" + user?.id;
   const result = { ok: true, preview: demo };
@@ -188,16 +190,16 @@ export async function recovery(uid, input) {
       validPassword(password);
       need(
         timingSafeEqual(user.digest, await hash(password, user.salt)) &&
-          findById.get(uid)?.salt === user.salt,
+          (await findById(uid))?.salt === user.salt,
         "Check username and password.",
       );
       need(
-        !db
+        !(await db
           .prepare("SELECT 1 FROM verified_emails WHERE email=? AND member<>?")
-          .get(email, uid),
+          .get(email, uid)),
         "Choose a different email address.",
       );
-    } else if (limited || !user || verifiedEmail(user.id) !== email)
+    } else if (limited || !user || (await verifiedEmail(user.id)) !== email)
       return result;
     discard(key);
     const pin = String(randomInt(10000000, 100000000)),
@@ -228,12 +230,12 @@ export async function recovery(uid, input) {
   need(challenge.salt === user.salt, invalid);
   if (verify) {
     need(
-      !db
+      !(await db
         .prepare("SELECT 1 FROM verified_emails WHERE email=? AND member<>?")
-        .get(email, uid),
+        .get(email, uid)),
       "Choose a different email address.",
     );
-    db.prepare(
+    await db.prepare(
       "INSERT INTO verified_emails(member,email,at) VALUES(?,?,?) ON CONFLICT(member) DO UPDATE SET email=excluded.email,at=excluded.at",
     ).run(uid, email, new Date().toISOString());
     discard("reset:" + uid);
@@ -241,19 +243,19 @@ export async function recovery(uid, input) {
     validPassword(password);
     const salt = "v2:" + randomUUID(),
       next = await hash(password, salt);
-    transaction(() => {
+    await transaction(async () => {
       need(
-        verifiedEmail(user.id) === email &&
-          db
+        (await verifiedEmail(user.id)) === email &&
+          (await db
             .prepare("UPDATE members SET salt=?,digest=? WHERE id=? AND salt=?")
-            .run(salt, next, user.id, challenge.salt).changes,
+            .run(salt, next, user.id, challenge.salt)).changes,
         invalid,
       );
-      db.prepare("DELETE FROM subscriptions WHERE audience=?").run(user.id);
+      await db.prepare("DELETE FROM subscriptions WHERE audience=?").run(user.id);
     });
     discard("verify:" + user.id);
     discard("reset:" + user.id);
-    endCustomerSessions(user.id);
+    await endCustomerSessions(user.id);
   }
   return result;
 }
@@ -261,8 +263,8 @@ export async function recovery(uid, input) {
 export async function emailAccess(input) {
   purge();
   const email = String(input.email || "")
-      .trim()
-      .toLowerCase(),
+    .trim()
+    .toLowerCase(),
     key = "signin:" + email;
   need(
     email.length <= 180 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),

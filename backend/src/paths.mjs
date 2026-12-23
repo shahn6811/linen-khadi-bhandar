@@ -15,6 +15,7 @@ export const dataHome = join(
 );
 export const database = process.env.SHOP_DB || join(dataHome, "shop.sqlite");
 export const permit = join(dirname(database), ".phone-access.json");
+
 export function validateLocation(target) {
   const rel = relative(projectRoot, target);
   if (!isAbsolute(target) || (!isAbsolute(rel) && !rel.startsWith(".." + sep)))
@@ -22,14 +23,17 @@ export function validateLocation(target) {
       "Choose an absolute SHOP_DB path outside the application folder.",
     );
 }
-if (database !== ":memory:") validateLocation(database);
-if (
-  ["test", "live"].includes(process.env.SHOP_MODE) &&
-  (!process.env.SHOP_DB ||
-    database === ":memory:" ||
-    resolve(database) === resolve(dataHome, "shop.sqlite") ||
-    !existsSync(database))
-)
-  throw Error(
-    "Use a separate, existing SHOP_DB for staging or live operations.",
-  );
+
+if (!process.env.TURSO_DATABASE_URL) {
+  if (database !== ":memory:") validateLocation(database);
+  if (
+    ["test", "live"].includes(process.env.SHOP_MODE) &&
+    (!process.env.SHOP_DB ||
+      database === ":memory:" ||
+      resolve(database) === resolve(dataHome, "shop.sqlite") ||
+      !existsSync(database))
+  )
+    throw Error(
+      "Use a separate, existing SHOP_DB for staging or live operations.",
+    );
+}
