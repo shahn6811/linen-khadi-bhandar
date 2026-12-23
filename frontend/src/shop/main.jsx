@@ -143,6 +143,7 @@ function App() {
     [opt, setOption] = useState(""),
     [err, setError] = useState(""),
     [receipt, setReceipt] = useState(null),
+    [pickup, setPickup] = useState(false),
     [busy, setBusy] = useState(false);
   const product = (id) => products.find((p) => p.id === id);
   const [direct, buy] = useState(null);
@@ -173,7 +174,8 @@ function App() {
       : null;
   const total =
     Math.round(
-      ((config?.shipping || 0) + subtotal - (deal?.discount || 0)) * 100,
+      ((pickup ? 0 : config?.shipping || 0) + subtotal - (deal?.discount || 0)) *
+        100,
     ) / 100;
   useEffect(() => {
     if (offer && !deal) setOffer(null);
@@ -393,19 +395,23 @@ function App() {
         setError("Please review your bag.");
         return;
       }
-      if (config.pins.length && !config.pins.includes(pin)) {
+      if (!pickup && config.pins.length && !config.pins.includes(pin)) {
         setError("Delivery is unavailable for this PIN code.");
         return;
       }
+      const formFields = Object.fromEntries(new FormData(e.target));
+      delete formFields.fulfilmentChoice;
       const payload = {
-        ...Object.fromEntries(new FormData(e.target)),
+        ...formFields,
+        pickup: !!pickup,
+        ...(pickup ? { address: "", pin: "", city: "", state: "" } : {}),
         lang: hi ? "hi" : "en",
         accountId: account.user?.id || null,
         fromCart: !direct,
         redeem: !!deal?.redeem,
         coupon: deal?.redeem ? "" : deal?.code || "",
         discount: deal?.discount || 0,
-        shipping: config.shipping,
+        shipping: pickup ? 0 : config.shipping,
         termsVersion: config.version,
         items: lines.map((l) => ({ ...l, price: product(l.id).price })),
       };
@@ -1361,6 +1367,8 @@ function App() {
                   busy,
                   pin,
                   setPin,
+                  pickup,
+                  setPickup,
                   offline,
                   changed,
                 }}
@@ -1386,8 +1394,8 @@ function App() {
                     "refund-review": "Refund under review",
                     "refund-failed": "Contact us about your refund",
                     packed: "Packed",
-                    shipped: "Shipped",
-                    delivered: "Delivered",
+                    shipped: receipt.pickup ? "Ready for pickup" : "Shipped",
+                    delivered: receipt.pickup ? "Picked up" : "Delivered",
                   }[receipt.status] || receipt.status}{" "}
                   · {money(receipt.total)}
                 </h3>
@@ -1419,7 +1427,25 @@ function App() {
                   </p>
                 )}
                 {Number.isFinite(receipt.shipping) && (
-                  <p>Delivery · {money(receipt.shipping)}</p>
+                  <p>
+                    {receipt.pickup
+                      ? hi
+                        ? "दुकान से लें · मुफ़्त"
+                        : "Store pickup · Free"
+                      : "Delivery · " + money(receipt.shipping)}
+                  </p>
+                )}
+                {receipt.pickup && (
+                  <p>
+                    {config.location || config.brand}
+                    {config.hours ? " · " + config.hours : ""}
+                  </p>
+                )}
+                {receipt.note && (
+                  <p>
+                    {hi ? "नोट: " : "Note: "}
+                    {receipt.note}
+                  </p>
                 )}
                 {[
                   "test-paid",
@@ -1431,7 +1457,10 @@ function App() {
                   "delivered",
                 ].includes(receipt.status) && (
                   <ol className="progressTrack">
-                    {["Order placed", "Packed", "Shipped", "Delivered"].map(
+                    {(receipt.pickup
+                      ? ["Order placed", "Packed", "Ready", "Picked up"]
+                      : ["Order placed", "Packed", "Shipped", "Delivered"]
+                    ).map(
                       (v, i) => (
                         <li
                           key={v}
@@ -1477,6 +1506,40 @@ function App() {
                       Continue to Razorpay →
                     </a>
                   )}
+                {receipt.status === "pending" && online && (
+                  <button
+                    className="outline"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError("");
+                      try {
+                        const r = await fetch("/api/orders/cancel-pending", {
+                          method: "POST",
+                          headers: {
+                            "Content-Type": "application/json",
+                            ...(last.requestId
+                              ? { "x-checkout-request": last.requestId }
+                              : {}),
+                          },
+                          body: JSON.stringify({
+                            id: receipt.id,
+                            requestId: last.requestId,
+                          }),
+                        });
+                        const data = await r.json();
+                        if (!r.ok) throw Error(data.error || "Please retry.");
+                        await track(receipt.id);
+                      } catch (e) {
+                        setError(e.message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {hi ? "अभुगतान ऑर्डर रद्द करें" : "Cancel unpaid order"}
+                  </button>
+                )}
                 <button className="primary" onClick={() => track(receipt.id)}>
                   Refresh status
                 </button>

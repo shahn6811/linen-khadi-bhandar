@@ -42,8 +42,15 @@ export function Invoice({ o }) {
               {new Date(o.date).toLocaleDateString(hi ? "hi-IN" : "en-IN")}
             </p>
             <p>
-              {o.cod ? "Cash on delivery" : "Prepaid"} · {o.status}
+              {o.cod ? (o.pickup ? "Pay at counter" : "Cash on delivery") : "Prepaid"} ·{" "}
+              {o.pickup && o.status === "shipped"
+                ? "Ready for pickup"
+                : o.pickup && o.status === "delivered"
+                  ? "Picked up"
+                  : o.status}
             </p>
+            {o.pickup && <p>Fulfilment · Store pickup</p>}
+            {o.note && <p>Note · {o.note}</p>}
             <table>
               <thead>
                 <tr>

@@ -536,6 +536,42 @@ export function Desk({
         <p>Last automatic backup · {m.backup ? date(m.backup) : "—"}</p>
         <p>Push queue · {m.jobs.queued}</p>
         <p>Retrying · {m.jobs.retrying}</p>
+        {m.health && (
+          <div className="desk">
+            <h3>{hi ? "हेल्थ जाँच (/health)" : "Health checks (/health)"}</h3>
+            <p>
+              Backup warning ·{" "}
+              {m.health.backupError ? "YES (causes 503)" : "OK"}
+            </p>
+            <p>Failed pushes (≥5 tries) · {m.health.pushFailed}</p>
+            <p>Failed emails (≥10 tries) · {m.health.emailFailed}</p>
+            <p>Refund review/failed · {m.health.refundStuck}</p>
+            <p>Shipment review · {m.health.shipmentReview}</p>
+            <p>Stale pending orders (&gt;1h) · {m.health.stalePending}</p>
+            <p>
+              Owner push devices · {m.health.ownerDevices} · Native push{" "}
+              {m.health.nativePush ? "ON" : "OFF"}
+            </p>
+            {m.health.backupError && (
+              <button
+                className="outline"
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      hi
+                        ? "पुराना बैकअप अलर्ट हटाएँ?"
+                        : "Clear stale backup warning? (Safe when using Turso backups.)",
+                    )
+                  )
+                    save({ action: "clearBackupError" });
+                }}
+              >
+                {hi ? "बैकअप चेतावनी हटाएँ" : "Clear backup warning"}
+              </button>
+            )}
+          </div>
+        )}
       </>
     );
   return null;

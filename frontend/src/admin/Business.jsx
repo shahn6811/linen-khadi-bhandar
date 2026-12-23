@@ -476,22 +476,30 @@ export function Business({ title, data, save, busy, dirty }) {
             pending and refunded orders are excluded. Enter courier, tax and
             provider fees as expenses.
           </p>
-          {[
-            ["Orders", sales.length],
-            ["Sales", money(total)],
-            [
-              "Discounts",
-              money(sales.reduce((n, o) => n + (o.discount || 0), 0)),
-            ],
-            ["Recorded product costs", money(costs)],
-            ["Expenses", money(out)],
-            [
-              "Estimated profit",
-              incomplete
-                ? "Incomplete"
-                : money(Math.round((total - costs - out) * 100) / 100),
-            ],
-          ].map(([label, v]) => (
+          {(() => {
+            const walkIns = (m.counterSales || []).filter(
+              (x) => x.day >= from && x.day <= to,
+            );
+            const walkInTotal =
+              Math.round(walkIns.reduce((n, x) => n + x.amount, 0) * 100) / 100;
+            return [
+              ["Orders", sales.length],
+              ["Online sales", money(total)],
+              ["Walk-in counter sales", `${walkIns.length} · ${money(walkInTotal)}`],
+              [
+                "Discounts",
+                money(sales.reduce((n, o) => n + (o.discount || 0), 0)),
+              ],
+              ["Recorded product costs", money(costs)],
+              ["Expenses", money(out)],
+              [
+                "Estimated online profit",
+                incomplete
+                  ? "Incomplete"
+                  : money(Math.round((total - costs - out) * 100) / 100),
+              ],
+            ];
+          })().map(([label, v]) => (
             <div key={label} className="entry">
               <span>{label}</span>
               <b>{v}</b>
@@ -648,13 +656,24 @@ export function Team({ back }) {
                   <div key={o.id} className="ticket">
                     <small>{o.id}</small>
                     <h3>
-                      {o.name} · {o.status}
+                      {o.name} ·{" "}
+                      {o.pickup && o.status === "shipped"
+                        ? "Ready for pickup"
+                        : o.status}
+                      {o.pickup ? " · Pickup" : ""}
                     </h3>
                     <p>
-                      {o.phone} · {o.address} {o.city} {o.state} {o.pin}
+                      {o.phone}
+                      {o.pickup
+                        ? " · Store pickup"
+                        : " · " + o.address + " " + (o.city || "") + " " + (o.state || "") + " " + (o.pin || "")}
                     </p>
+                    {o.note && <p>Note · {o.note}</p>}
                     {o.cod && (
-                      <strong>Cash on delivery · {money(o.total)}</strong>
+                      <strong>
+                        {o.pickup ? "Pay at counter · " : "Cash on delivery · "}
+                        {money(o.total)}
+                      </strong>
                     )}
                     {o.gift && <p>Gift wrap · {o.message}</p>}
                     {o.lines.map((l, i) => (
@@ -669,7 +688,7 @@ export function Team({ back }) {
                         status: o.status,
                       })}
                     >
-                      {next === "shipped" && (
+                      {next === "shipped" && !o.pickup && (
                         <label>
                           Courier and tracking number
                           <input required name="tracking" maxLength={120} />
@@ -681,9 +700,15 @@ export function Team({ back }) {
                       >
                         {o.review
                           ? "Owner review needed"
-                          : o.cod && next === "delivered"
-                            ? "Confirm cash received and delivered"
-                            : "Mark " + next}
+                          : o.pickup
+                            ? next === "shipped"
+                              ? "Mark ready for pickup"
+                              : next === "delivered"
+                                ? "Mark picked up"
+                                : "Mark " + next
+                            : o.cod && next === "delivered"
+                              ? "Confirm cash received and delivered"
+                              : "Mark " + next}
                       </button>
                     </form>
                   </div>

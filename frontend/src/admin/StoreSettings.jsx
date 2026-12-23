@@ -63,6 +63,7 @@ export function StoreSettings({ item, run, busy, dirty }) {
       <h3>Shop details</h3>
       {field("brand", "Shop name", 40, 0, true)}
       {field("location", "Shop location", 180)}
+      {field("hours", hi ? "खुलने का समय" : "Opening hours", 120)}
       {field("mapUrl", hi ? "Google Maps लिंक" : "Google Maps listing URL", 600)}
       {field("phone", hi ? "दुकान का फ़ोन" : "Public shop phone", 24)}
       {field("supportEmail", hi ? "सहायता ईमेल" : "Support email", 180)}

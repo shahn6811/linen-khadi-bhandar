@@ -41,7 +41,11 @@ export function useAccount(products, demo) {
     try {
       const result = await post("member", { ...fields, action });
       if (key === serial.current) set(result);
-      if (["register", "login", "logout", "otpFinish"].includes(action)) {
+      if (
+        ["register", "login", "logout", "otpFinish", "phoneOtpFinish"].includes(
+          action,
+        )
+      ) {
         try {
           if (result.user?.id) carryBag(result.user.id);
           localStorage.lkbIdentity = crypto.randomUUID();
@@ -136,10 +140,18 @@ export function carryBag(uid) {
 export function Account({ account: a, track, detail, show, config }) {
   const [section, go] = useState("My orders");
   const [savingReminder, previewReminder] = useState(null);
-  const [step, page] = useState(
-      config.features?.emailLogin ? "email" : "password",
-    ),
+  const defaultStep =
+    config.phoneLoginReady && config.mode !== "demo"
+      ? "phone"
+      : config.features?.emailLogin
+        ? "email"
+        : config.phoneLoginReady
+          ? "phone"
+          : "password";
+  const [step, page] = useState(defaultStep),
     [email, setEmail] = useState(""),
+    [phone, setPhone] = useState(""),
+    [profileName, setProfileName] = useState(""),
     [status, message] = useState(""),
     [sending, send] = useState(false),
     [seconds, tick] = useState(0),
@@ -169,6 +181,25 @@ export function Account({ account: a, track, detail, show, config }) {
         lang: hi ? "hi" : "en",
       });
       page("code");
+      tick(30);
+    } catch (err) {
+      message(err.message);
+    } finally {
+      send(false);
+    }
+  }
+  async function requestPhoneCode(e) {
+    e.preventDefault();
+    send(true);
+    message("");
+    a.clearError();
+    try {
+      await post("member", {
+        action: "phoneOtpStart",
+        phone,
+        lang: hi ? "hi" : "en",
+      });
+      page("phoneCode");
       tick(30);
     } catch (err) {
       message(err.message);
@@ -216,6 +247,92 @@ export function Account({ account: a, track, detail, show, config }) {
                       ? "स्वागत है"
                       : "Welcome"}
             </h3>
+            {config.phoneLoginReady &&
+              config.features?.emailLogin &&
+              ["phone", "phoneCode", "email", "code"].includes(step) && (
+                <div className="memberTabs">
+                  <button
+                    type="button"
+                    aria-pressed={step === "phone" || step === "phoneCode"}
+                    onClick={() => switchTo("phone")}
+                  >
+                    {hi ? "मोबाइल (+91)" : "Mobile (+91)"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={step === "email" || step === "code"}
+                    onClick={() => switchTo("email")}
+                  >
+                    {hi ? "ईमेल" : "Email"}
+                  </button>
+                </div>
+              )}
+            {step === "phone" && (
+              <>
+                <p>
+                  {hi
+                    ? "10 अंकों के मोबाइल नंबर से लॉगिन करें या खाता बनाएँ।"
+                    : "Enter your 10-digit mobile number to sign in or create an account."}
+                </p>
+                <form onSubmit={requestPhoneCode}>
+                  <label>
+                    {hi ? "मोबाइल नंबर (+91)" : "Mobile number (+91)"}
+                    <input
+                      name="signPhone"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      pattern="[6-9][0-9]{9}"
+                      required
+                      maxLength={10}
+                      value={phone}
+                      onChange={(e) =>
+                        setPhone(e.target.value.replace(/[^0-9]/g, ""))
+                      }
+                    />
+                  </label>
+                  <button className="primary" disabled={sending || a.busy}>
+                    {sending ? "…" : hi ? "OTP भेजें" : "Send OTP"}
+                  </button>
+                </form>
+              </>
+            )}
+            {step === "phoneCode" && (
+              <>
+                <p>
+                  {config.mode === "demo"
+                    ? hi
+                      ? "निजी टेस्ट मेलबॉक्स देखें"
+                      : "Check the private test mailbox"
+                    : "+91 " + phone}{" "}
+                  · {hi ? "१० मिनट तक मान्य" : "Valid for 10 minutes"}
+                </p>
+                <form onSubmit={form("phoneOtpFinish")}>
+                  <input type="hidden" name="phone" value={phone} />
+                  <label>
+                    {hi ? "६ अंकों का कोड" : "6-digit code"}
+                    <input
+                      autoFocus
+                      required
+                      name="code"
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                    />
+                  </label>
+                  <button className="primary" disabled={a.busy || sending}>
+                    {hi ? "पुष्टि करें" : "Verify and continue"}
+                  </button>
+                </form>
+                <button
+                  disabled={!!seconds || sending || a.busy}
+                  onClick={requestPhoneCode}
+                >
+                  {hi ? "फिर भेजें" : "Resend code"} {seconds || ""}
+                </button>
+              </>
+            )}
             {step === "email" && (
               <>
                 <p>
@@ -385,12 +502,15 @@ export function Account({ account: a, track, detail, show, config }) {
         <>
           <div className="pair memberName">
             <strong>
-              <UserRound size={18} /> {a.user.username}
+              <UserRound size={18} />{" "}
+              {a.user.name ||
+                a.user.email ||
+                (a.user.phone ? "+91 " + a.user.phone : a.user.username)}
             </strong>
             <button
               className="outline"
               onClick={() => {
-                page(config.features.emailLogin ? "email" : "password");
+                page(defaultStep);
                 add(false);
                 rate("");
                 a.act("logout", { device: localStorage.lkbDevice });
@@ -399,6 +519,36 @@ export function Account({ account: a, track, detail, show, config }) {
               Sign out
             </button>
           </div>
+          {!a.user.name && (
+            <form
+              className="desk"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (
+                  await a.act("profile", {
+                    accountId: a.user.id,
+                    name: profileName.trim(),
+                  })
+                )
+                  setProfileName("");
+              }}
+            >
+              <label>
+                {hi ? "आपका नाम" : "What should we call you?"}
+                <input
+                  required
+                  maxLength={80}
+                  autoComplete="name"
+                  placeholder={hi ? "पूरा नाम" : "Full name"}
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                />
+              </label>
+              <button className="outline" disabled={a.busy || !profileName.trim()}>
+                {hi ? "नाम सहेजें" : "Save name"}
+              </button>
+            </form>
+          )}
           <div className="memberTabs">
             {[
               "My orders",

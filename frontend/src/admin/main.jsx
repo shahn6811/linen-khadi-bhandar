@@ -168,7 +168,7 @@ function App() {
         "Samples",
         "My products",
       ]
-    : ["All", todayFilter, "To pack", ...new Set(Object.values(labels))];
+    : ["All", todayFilter, "To pack", "Pickup", ...new Set(Object.values(labels))];
   const matches = (...values) =>
     values.join(" ").toLowerCase().includes(q.toLowerCase().trim());
   const list = shop
@@ -195,9 +195,11 @@ function App() {
               o.date &&
               indiaDay(o.date) === indiaDay(Date.now())) ||
             (filter === "To pack" &&
-              ["test-paid", "paid", "cod-review", "cod-due"].includes(
+              (["test-paid", "paid", "cod-review", "cod-due"].includes(
                 o.status,
-              )) ||
+              ) ||
+                (o.pickup && o.status === "shipped"))) ||
+            (filter === "Pickup" && !!o.pickup) ||
             labels[o.status] === filter),
       );
   const [atHome, setAtHome] = useState(true);
@@ -629,7 +631,14 @@ function App() {
                 </div>
                 <div>{date(p.date)}</div>
                 <div>{money(p.total)}</div>
-                <span className="badge">{labels[p.status]}</span>
+                <span className="badge">
+                  {p.pickup && p.status === "shipped"
+                    ? "Ready for pickup"
+                    : p.pickup && p.status === "delivered"
+                      ? "Picked up"
+                      : labels[p.status]}
+                  {p.pickup ? " · Pickup" : ""}
+                </span>
                 <ChevronRight />
               </button>
             ),

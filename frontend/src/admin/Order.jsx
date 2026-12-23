@@ -11,18 +11,27 @@ export function Order({ o, run, busy, dirty }) {
   const [tracking, setTracking] = useState("");
   return (
     <>
-      <span className="badge">{labels[o.status]}</span>
+      <span className="badge">
+        {o.pickup && o.status === "shipped"
+          ? "Ready for pickup"
+          : o.pickup && o.status === "delivered"
+            ? "Picked up"
+            : labels[o.status]}
+      </span>
+      {o.pickup && <span className="badge">Store pickup · Free</span>}
       <p>{date(o.date)}</p>
       <small>{o.id}</small>
       <Invoice o={o} />
       {o.trackingError && <p>Courier update pending. Check Shiprocket.</p>}
-      {o.cod && <strong>Cash on delivery</strong>}
+      {o.cod && <strong>{o.pickup ? "Pay at counter" : "Cash on delivery"}</strong>}
       <h3>
         {o.name} · <a href={"tel:" + o.phone}>{o.phone}</a>
       </h3>
       <p>
-        {o.address} {o.city} {o.state} · {o.pin} · {o.email}
+        {o.address} {o.city} {o.state} {o.pin ? "· " + o.pin : ""}{" "}
+        {o.email ? "· " + o.email : ""}
       </p>
+      {o.note && <p>Note · {o.note}</p>}
       {o.gift && <p>Gift wrap · {o.message}</p>}
       {o.lines.map((l, i) => (
         <div className="row" key={i}>
@@ -51,9 +60,12 @@ export function Order({ o, run, busy, dirty }) {
       {o.tracking && <p>Tracking · {o.tracking}</p>}
       {o.status === "packed" && (
         <label>
-          Courier and tracking number
+          {o.pickup
+            ? "Pickup note (optional)"
+            : "Courier and tracking number"}
           <input
             maxLength={120}
+            placeholder={o.pickup ? "Ready at counter" : ""}
             value={tracking}
             onChange={(e) => {
               dirty.current = true;
@@ -90,7 +102,7 @@ export function Order({ o, run, busy, dirty }) {
             "Verify in Shiprocket before booking manually."}
         </p>
       )}
-      {o.mode === "live" && o.status === "packed" && !o.shipment && (
+      {!o.pickup && o.mode === "live" && o.status === "packed" && !o.shipment && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -156,33 +168,52 @@ export function Order({ o, run, busy, dirty }) {
               (n === "cancelled" && o.cod && !o.shipment) ||
               !["test-refunded", "cancelled"].includes(n)),
         )
-        .map((next) => (
-          <button
-            key={next}
-            className={
-              "wide " +
-              (["cancelled", "test-refunded"].includes(next) ? "" : "primary")
-            }
-            disabled={busy || (next === "shipped" && !tracking.trim())}
-            onClick={() => {
-              if (
-                ["cancelled", "test-refunded"].includes(next) &&
-                !askDialog(verbs[next] + " and return all items to stock?")
-              )
-                return;
-              if (
-                next === "cod-due" &&
-                !askDialog("Buyer confirmed the address and amount by phone?")
-              )
-                return;
-              run("order", { id: o.id, status: o.status, next, tracking });
-            }}
-          >
-            {o.cod && next === "delivered"
+        .map((next) => {
+          const nextVerb = o.pickup
+            ? next === "shipped"
+              ? "Mark ready for pickup"
+              : next === "delivered"
+                ? o.cod
+                  ? "Confirm payment received and picked up"
+                  : "Mark picked up"
+                : verbs[next]
+            : o.cod && next === "delivered"
               ? "Confirm cash received and delivered"
-              : verbs[next]}
-          </button>
-        ))}
+              : verbs[next];
+          return (
+            <button
+              key={next}
+              className={
+                "wide " +
+                (["cancelled", "test-refunded"].includes(next) ? "" : "primary")
+              }
+              disabled={busy || (next === "shipped" && !o.pickup && !tracking.trim())}
+              onClick={() => {
+                if (
+                  ["cancelled", "test-refunded"].includes(next) &&
+                  !askDialog(nextVerb + " and return all items to stock?")
+                )
+                  return;
+                if (
+                  next === "cod-due" &&
+                  !askDialog("Buyer confirmed the address and amount by phone?")
+                )
+                  return;
+                run("order", {
+                  id: o.id,
+                  status: o.status,
+                  next,
+                  tracking:
+                    o.pickup && next === "shipped"
+                      ? tracking.trim() || "Ready for store pickup"
+                      : tracking,
+                });
+              }}
+            >
+              {nextVerb}
+            </button>
+          );
+        })}
     </>
   );
 }

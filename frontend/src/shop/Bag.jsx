@@ -28,6 +28,8 @@ export function Bag({
   busy,
   pin,
   setPin,
+  pickup,
+  setPickup,
   removeLost,
   offline,
   changed,
@@ -36,9 +38,11 @@ export function Bag({
   const [preview, simulate] = useState("success");
   const eligible =
     config.fulfilment?.limit > 0 &&
-    (!online || !!account.user?.email) &&
+    (!online || !!account.user?.email || !!account.user?.phone) &&
     total <= config.fulfilment.limit &&
-    (!config.fulfilment.pins.length || config.fulfilment.pins.includes(pin));
+    (pickup ||
+      !config.fulfilment.pins.length ||
+      config.fulfilment.pins.includes(pin));
   const method = preview === "cod" && !eligible ? "success" : preview;
   return (
     <>
@@ -109,7 +113,13 @@ export function Bag({
           ) : (
             <div>
               {(online || !!config.shipping) && (
-                <p>Shipping · {money(config.shipping)}</p>
+                <p>
+                  {pickup
+                    ? hi
+                      ? "दुकान से लें · मुफ़्त"
+                      : "Store pickup · Free"
+                    : "Shipping · " + money(config.shipping)}
+                </p>
               )}
               {(config.features?.coupons || deal?.redeem) && (
                 <Coupon {...{ deal, setDeal, subtotal }} />
@@ -180,8 +190,34 @@ export function Bag({
               >
                 <ArrowLeft size={16} /> {direct ? "Your bag" : "Edit bag"}
               </button>
-              <h3>Delivery details</h3>
-              <Addresses {...{ account, setPin }} />
+              <h3>{pickup ? "Pickup details" : "Delivery details"}</h3>
+              <div className="paymentChoice" style={{ display: "flex", gap: 12 }}>
+                <label className="toggle">
+                  <input
+                    type="radio"
+                    name="fulfilmentChoice"
+                    checked={!pickup}
+                    onChange={() => setPickup(false)}
+                  />
+                  {hi ? "होम डिलीवरी" : "Home delivery"}
+                </label>
+                <label className="toggle">
+                  <input
+                    type="radio"
+                    name="fulfilmentChoice"
+                    checked={!!pickup}
+                    onChange={() => setPickup(true)}
+                  />
+                  {hi ? "दुकान से लें · मुफ़्त" : "Store pickup · Free"}
+                </label>
+              </div>
+              {pickup && (
+                <p>
+                  {config.location || config.brand}
+                  {config.hours ? " · " + config.hours : ""}
+                </p>
+              )}
+              {!pickup && <Addresses {...{ account, setPin }} />}
               {online ? (
                 <>
                   <details open>
@@ -201,80 +237,107 @@ export function Bag({
               {[
                 "name",
                 "phone",
-                "address",
-                "pin",
-                ...(online ? ["city", "state", "email"] : []),
-              ].map((k, i) => (
-                <label className="field" key={k}>
-                  {
-                    [
-                      "Full name",
-                      "Mobile number",
-                      online
-                        ? "House number and street"
-                        : "Street, city and state",
-                      "PIN code",
-                      "City",
-                      "State",
-                      "Email for order updates",
-                    ][i]
+                ...(!pickup ? ["address", "pin"] : []),
+                ...(online
+                  ? [...(!pickup ? ["city", "state"] : []), "email"]
+                  : []),
+              ].map((k) => {
+                const labelMap = {
+                  name: "Full name",
+                  phone: "Mobile number",
+                  address: online
+                    ? "House number and street"
+                    : "Street, city and state",
+                  pin: "PIN code",
+                  city: "City",
+                  state: "State",
+                  email: "Email for order updates",
+                };
+                const autoMap = {
+                  name: "name",
+                  phone: "tel-national",
+                  address: "street-address",
+                  pin: "postal-code",
+                  city: "address-level2",
+                  state: "address-level1",
+                  email: "email",
+                };
+                const defaultVal =
+                  k === "name"
+                    ? account.user?.name || ""
+                    : k === "phone"
+                      ? account.user?.phone || ""
+                      : k === "email"
+                        ? account.user?.email || ""
+                        : undefined;
+                return (
+                  <label className="field" key={k}>
+                    {labelMap[k]}
+                    <input
+                      required
+                      type={
+                        k === "email" ? "email" : k === "phone" ? "tel" : "text"
+                      }
+                      autoComplete={autoMap[k]}
+                      inputMode={
+                        k === "pin" || k === "phone" ? "numeric" : undefined
+                      }
+                      name={k}
+                      defaultValue={k === "pin" ? undefined : defaultVal}
+                      placeholder={
+                        k === "phone"
+                          ? "10 digits"
+                          : k === "pin"
+                            ? "6 digits"
+                            : ""
+                      }
+                      pattern={
+                        k === "phone"
+                          ? "[6-9][0-9]{9}"
+                          : k === "pin"
+                            ? "[1-9][0-9]{5}"
+                            : undefined
+                      }
+                      maxLength={k === "phone" ? 10 : k === "pin" ? 6 : 150}
+                      {...(k === "pin"
+                        ? {
+                            value: pin,
+                            onChange: (e) =>
+                              setPin(e.target.value.replace(/[^0-9]/g, "")),
+                          }
+                        : {})}
+                    />
+                  </label>
+                );
+              })}
+              <label className="field">
+                {hi ? "ऑर्डर नोट (वैकल्पिक)" : "Order note (optional)"}
+                <input
+                  type="text"
+                  name="note"
+                  maxLength={200}
+                  placeholder={
+                    hi
+                      ? "जैसे: 2.5 मीटर के 2 टुकड़े"
+                      : "e.g., cut into 2 pieces of 2.5 m"
                   }
-                  <input
-                    required
-                    type={
-                      k === "email" ? "email" : k === "phone" ? "tel" : "text"
-                    }
-                    autoComplete={
-                      [
-                        "name",
-                        "tel-national",
-                        "street-address",
-                        "postal-code",
-                        "address-level2",
-                        "address-level1",
-                        "email",
-                      ][i]
-                    }
-                    inputMode={
-                      k === "pin" || k === "phone" ? "numeric" : undefined
-                    }
-                    name={k}
-                    placeholder={
-                      k === "phone"
-                        ? "10 digits"
-                        : k === "pin"
-                          ? "6 digits"
-                          : ""
-                    }
-                    pattern={
-                      [undefined, "[6-9][0-9]{9}", undefined, "[1-9][0-9]{5}"][
-                        i
-                      ]
-                    }
-                    maxLength={k === "phone" ? 10 : k === "pin" ? 6 : 150}
-                    {...(k === "pin"
-                      ? {
-                          value: pin,
-                          onChange: (e) =>
-                            setPin(e.target.value.replace(/[^0-9]/g, "")),
-                        }
-                      : {})}
-                  />
-                </label>
-              ))}
-              <Delivery
-                {...{ config, pin }}
-                grams={lines.reduce(
-                  (s, l) =>
-                    s +
-                    Math.ceil(
-                      (product(l.id).weight || 0) *
-                        l.qty *
-                        (product(l.id).fabric ? Number(l.option) : 1),
-                    ),
-                  0,
-                )}
-              />
+                />
+              </label>
+              {!pickup && (
+                <Delivery
+                  {...{ config, pin }}
+                  grams={lines.reduce(
+                    (s, l) =>
+                      s +
+                      Math.ceil(
+                        (product(l.id).weight || 0) *
+                          l.qty *
+                          (product(l.id).fabric ? Number(l.option) : 1),
+                      ),
+                    0,
+                  )}
+                />
+              )}
             </div>
             {payment && (
               <>
@@ -298,9 +361,13 @@ export function Bag({
                             simulate(e.target.checked ? "cod" : "success")
                           }
                         />
-                        {hi
-                          ? "डिलीवरी पर भुगतान · सत्यापित ईमेल का उपयोग करें"
-                          : "Cash on delivery · use your verified account email"}
+                        {pickup
+                          ? hi
+                            ? "दुकान पर भुगतान करें"
+                            : "Pay at shop counter"
+                          : hi
+                            ? "डिलीवरी पर भुगतान · सत्यापित खाता"
+                            : "Cash on delivery · verified phone or email"}
                       </label>
                     )}
                     {method !== "cod" && (
@@ -351,7 +418,11 @@ export function Bag({
                       checked={method === "cod"}
                       onChange={() => simulate("cod")}
                     />
-                    Cash on delivery
+                    {pickup
+                      ? hi
+                        ? "दुकान पर भुगतान"
+                        : "Pay at shop counter"
+                      : "Cash on delivery"}
                   </label>
                 )}
                 {method !== "cod" && (
@@ -375,7 +446,8 @@ export function Bag({
               className="primary"
               disabled={
                 busy ||
-                (pin.length === 6 &&
+                (!pickup &&
+                  pin.length === 6 &&
                   (!/^[1-9][0-9]{5}$/.test(pin) ||
                     (config.pins.length > 0 && !config.pins.includes(pin)))) ||
                 changed ||
