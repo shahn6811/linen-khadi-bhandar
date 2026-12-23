@@ -69,6 +69,49 @@ async function bulk(rows, stockOnly) {
     }
   });
 }
+async function recordCounterSale({ id, version, variant, qty }, actor) {
+  need(
+    typeof id === "string" &&
+      typeof variant === "string" &&
+      typeof qty === "number" &&
+      Number.isFinite(qty) &&
+      qty > 0 &&
+      qty <= 100000,
+    "Check counter sale details.",
+  );
+  return transaction(async () => {
+    const p = (await products()).find((x) => x.id === id);
+    need(
+      p &&
+        p.version === version &&
+        Object.hasOwn(p.stock, variant) &&
+        Number.isInteger(qty * (p.fabric ? 2 : 1)),
+      "Stock or price changed. Refresh before saving.",
+    );
+    const updated = await db
+      .prepare("UPDATE stock SET qty=qty-? WHERE sku=? AND variant=? AND qty>=?")
+      .run(qty, p.id, variant, qty);
+    need(updated.changes, "Not enough stock available.");
+    const rawRow = await db.prepare("SELECT data FROM inventory WHERE id=?").get(p.id);
+    const raw = JSON.parse(rawRow.data);
+    raw.version = (raw.version || 0) + 1;
+    await db.prepare("UPDATE inventory SET data=? WHERE id=?").run(JSON.stringify(raw), p.id);
+    const saleAmount = Math.round(qty * p.price * 100) / 100;
+    await db
+      .prepare("INSERT INTO counter_sales VALUES(?,?,?,?,?,?,?,?)")
+      .run(
+        randomUUID(),
+        day(),
+        p.id,
+        variant,
+        qty,
+        saleAmount,
+        actor,
+        new Date().toISOString(),
+      );
+    return { ok: true, amount: saleAmount };
+  });
+}
 export async function dashboard() {
   const costs = await db.prepare("SELECT * FROM costs").all();
   return {
@@ -78,6 +121,7 @@ export async function dashboard() {
     coupons: await db.prepare("SELECT * FROM promotions LEFT JOIN schedules USING(code) ORDER BY expires DESC").all(),
     costs: Object.fromEntries(costs.map((r) => [r.sku, r.amount])),
     expenses: await db.prepare("SELECT * FROM expenses ORDER BY day DESC").all(),
+    counterSales: await db.prepare("SELECT * FROM counter_sales ORDER BY at DESC LIMIT 300").all(),
     reviews: await db.prepare("SELECT * FROM reviews LEFT JOIN review_media USING(member,sku) ORDER BY at DESC").all(),
   };
 }
@@ -145,6 +189,7 @@ export async function manage(input, authorized) {
   } else if (action === "removeExpense")
     await db.prepare("DELETE FROM expenses WHERE id=?").run(id);
   else if (action === "bulk") await bulk(rows, false);
+  else if (action === "counterSale") await recordCounterSale(input, "owner");
   else if (action === "staff") {
     need(["stock", "dispatch"].includes(input.role), "Choose a role.");
     const info = await credentials(input, input.role);
@@ -181,6 +226,10 @@ export async function teamData(user, input) {
     need(inventory, "Inventory role required.");
     await bulk(input.rows, true);
     await record("Staff updated quantities", user.username);
+  } else if (input.action === "counterSale") {
+    need(inventory, "Inventory role required.");
+    await recordCounterSale(input, user.username);
+    await record("Staff counter sale · " + input.id, user.username);
   } else if (input.action === "dispatch") {
     need(
       !inventory && ["packed", "shipped", "delivered"].includes(input.next),

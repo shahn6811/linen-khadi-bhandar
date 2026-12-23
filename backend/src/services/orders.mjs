@@ -242,6 +242,44 @@ async function release(id, status) {
     await db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
   });
 }
+export async function cancelPending({ id, requestId, member = null }) {
+  check(typeof id === "string" && id.trim(), "Order unavailable.");
+  const row = await lookup(id.trim());
+  check(row, "Order unavailable.");
+  const d = JSON.parse(row.details);
+  check(d.mode === mode, "Order unavailable.");
+  check(
+    (requestId && d.requestId && d.requestId === requestId) ||
+      (member && d.member === member),
+    "Sign in or use the same device to cancel this pending order.",
+  );
+  check(row.status === "pending", "This order can no longer be cancelled here.");
+  if (online && !d.cod) {
+    let linkId = d.link;
+    if (!linkId) {
+      const recovered = await findLink(row.id, d.total).catch(() => null);
+      if (recovered?.id) {
+        linkId = recovered.id;
+        d.link = recovered.id;
+        d.url = recovered.url;
+        await db
+          .prepare("UPDATE orders SET details=? WHERE id=? AND status='pending'")
+          .run(JSON.stringify(d), row.id);
+      }
+    }
+    if (linkId) {
+      const state = await gateway(row.id, d.total, linkId);
+      if (state === "paid") {
+        await db
+          .prepare("UPDATE orders SET status='paid' WHERE id=? AND status='pending'")
+          .run(row.id);
+        check(false, "Payment already received. Refresh your order status.");
+      }
+    }
+  }
+  await release(row.id, "cancelled");
+  return { ok: true, status: "cancelled" };
+}
 export async function payment(data) {
   check(typeof data.requestId === "string");
   const prior = await db

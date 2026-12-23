@@ -18,7 +18,7 @@ import { check } from "../validation.mjs";
 import { settings, customerSettings, phoneLoginReady } from "../services/settings.mjs";
 import { signedEvent } from "../integrations/providers.mjs";
 import { storefrontProducts } from "../services/catalog.mjs";
-import { lookup, sync, order, payment } from "../services/orders.mjs";
+import { lookup, sync, order, payment, cancelPending } from "../services/orders.mjs";
 
 export async function storefront(req, res, send) {
   if (req.method === "GET" && req.url.startsWith("/api/google/"))
@@ -148,7 +148,7 @@ export async function storefront(req, res, send) {
     return send(await storefrontProducts());
   if (
     req.method === "POST" &&
-    ["/api/member", "/api/coupon", "/api/orders"].includes(req.url)
+    ["/api/member", "/api/coupon", "/api/orders", "/api/orders/cancel-pending"].includes(req.url)
   ) {
     check(req.headers["content-type"] === "application/json");
     let raw = "";
@@ -218,6 +218,15 @@ export async function storefront(req, res, send) {
       return send({ discount: await discount(data.code, data.subtotal) });
     }
     const member = await customer(req);
+    if (req.url === "/api/orders/cancel-pending") {
+      return send(
+        await cancelPending({
+          id: data.id,
+          requestId: req.headers["x-checkout-request"] || data.requestId,
+          member,
+        }),
+      );
+    }
     check(
       (data.accountId ?? null) === member,
       "Check sign-in and refresh the page before ordering.",

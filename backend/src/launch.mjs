@@ -82,7 +82,9 @@ export async function liveChecks(db, env = process.env) {
   if (db) {
     add(
       "Database integrity",
-      (await db.prepare("PRAGMA quick_check").get()).quick_check === "ok",
+      env.TURSO_DATABASE_URL
+        ? (await db.prepare("SELECT 1 AS ok").get())?.ok === 1
+        : (await db.prepare("PRAGMA quick_check").get())?.quick_check === "ok",
     );
     add(
       "Store owner created",

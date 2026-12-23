@@ -147,6 +147,7 @@ else if (action === "stock") {
             "/api/member",
             "/api/coupon",
             "/api/orders",
+            "/api/orders/cancel-pending",
             "/webhooks/razorpay",
           ].includes(req.url)
         ) {
