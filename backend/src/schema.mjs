@@ -2,8 +2,12 @@ export async function initialize(db) {
   await db.exec(
     "CREATE TABLE IF NOT EXISTS stock(sku TEXT,variant TEXT,qty REAL CHECK(qty>=0),PRIMARY KEY(sku,variant)); CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,details TEXT,status TEXT)",
   );
-  await db.exec(`PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;
-CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,event TEXT NOT NULL,reference TEXT);
+
+  if (!process.env.TURSO_DATABASE_URL) {
+    await db.exec("PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;");
+  }
+
+  await db.exec(`CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,event TEXT NOT NULL,reference TEXT);
 CREATE TABLE IF NOT EXISTS runtime(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS emails(id TEXT,status TEXT,attempts INTEGER DEFAULT 0,sent INTEGER DEFAULT 0,PRIMARY KEY(id,status));
 CREATE TRIGGER IF NOT EXISTS queue_mail AFTER UPDATE OF status ON orders WHEN NEW.status IN ('paid','shipped','delivered','refunded') AND json_extract(NEW.details,'$.mode') IN ('test','live') BEGIN INSERT OR IGNORE INTO emails(id,status) VALUES(NEW.id,NEW.status); END;
