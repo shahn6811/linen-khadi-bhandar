@@ -227,6 +227,8 @@ export async function teamData(user, input) {
           total,
           gift,
           message,
+          pickup,
+          note,
         } = JSON.parse(o.details);
         return {
           id: o.id,
@@ -237,6 +239,8 @@ export async function teamData(user, input) {
           pin,
           city,
           state,
+          pickup: !!pickup,
+          note: note || "",
           gift,
           message,
           cod,

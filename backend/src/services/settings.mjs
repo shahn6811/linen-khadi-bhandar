@@ -136,6 +136,12 @@ export async function saveSettings(input) {
       paused,
       brand: pickText(input, "brand", 40),
       location: pickText(input, "location", 180, true),
+      hours: pickText(
+        { h: input.hours ?? current.hours ?? "" },
+        "h",
+        120,
+        true,
+      ),
       contact: pickText(input, "contact", 180, mode !== "live"),
       policies: pickText(input, "policies", 6000, mode !== "live"),
       announcement: pickText(input, "announcement", 100, true),

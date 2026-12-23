@@ -27,6 +27,8 @@ export async function order({
   phone,
   address,
   pin,
+  pickup = false,
+  note = "",
   result,
   whatsappOptIn,
   fromCart,
@@ -39,8 +41,15 @@ export async function order({
   termsVersion,
   acceptTerms,
 }) {
-  const { shipping, pins, brand, contact, paused, version, policies } =
+  const { shipping, pins, brand, location, contact, paused, version, policies } =
     await settings();
+  check(typeof pickup === "boolean", "Check delivery option.");
+  const cleanNote = typeof note === "string" ? note.trim() : "";
+  check(
+    typeof note === "string" && cleanNote.length <= 200,
+    "Order note must be 200 characters or fewer.",
+  );
+  const effectiveShipping = pickup ? 0 : shipping;
   if (online)
     check(
       termsVersion === version && acceptTerms === "yes",
@@ -51,36 +60,56 @@ export async function order({
   check(!coupon || flags.coupons, "Coupons are currently unavailable.");
   check(!paused, "Check back soon. Checkout is temporarily paused.");
   check(
-    (quotedShipping === undefined && shipping === 0) ||
-      quotedShipping === shipping,
+    (quotedShipping === undefined && effectiveShipping === 0) ||
+      quotedShipping === effectiveShipping,
     "Check delivery charges. Review your bag again.",
   );
-  if (!online && pins.length)
+  if (!pickup && !online && pins.length)
     check(pins.includes(pin), "Check delivery PIN. This area is not served.");
   check(Array.isArray(items) && items.length && items.length <= 100);
   check(
-    [name, address, phone, pin].every(
-      (x) => typeof x === "string" && x.trim() && x.length < 300,
-    ) &&
-      /^[6-9]\d{9}$/.test(phone) &&
-      /^[1-9]\d{5}$/.test(pin),
+    typeof name === "string" &&
+      name.trim() &&
+      name.length < 300 &&
+      typeof phone === "string" &&
+      /^[6-9]\d{9}$/.test(phone),
   );
+  const orderAddress = pickup
+      ? "Store pickup — " + (location || brand)
+      : address,
+    orderPin = pickup ? "" : pin,
+    orderCity = pickup ? "" : city,
+    orderState = pickup ? "" : state;
+  if (!pickup) {
+    check(
+      [address, pin].every(
+        (x) => typeof x === "string" && x.trim() && x.length < 300,
+      ) && /^[1-9]\d{5}$/.test(pin),
+    );
+  }
   if (online) {
     check(
-      [email, city, state].every(
-        (x) => typeof x === "string" && x.trim() && x.length < 160,
-      ) &&
+      typeof email === "string" &&
+        email.trim() &&
+        email.length < 160 &&
         /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
         /^[a-f0-9-]{36}$/.test(requestId),
     );
-    check(pins.includes(pin), "Check delivery PIN. This area is not served.");
+    if (!pickup) {
+      check(
+        [city, state].every(
+          (x) => typeof x === "string" && x.trim() && x.length < 160,
+        ),
+      );
+      check(pins.includes(pin), "Check delivery PIN. This area is not served.");
+    }
   } else
     check(
       result === "success" || result === "cod",
       "Test payment declined. Nothing was charged.",
     );
   return transaction(async () => {
-    let total = shipping;
+    let total = effectiveShipping;
     const available = new Map(
       (await products())
         .filter((p) => p.active)
@@ -123,10 +152,10 @@ export async function order({
       redeem && !coupon
         ? Math.min(
             await points(member),
-            Math.max(0, Math.floor(total - shipping - 1)),
+            Math.max(0, Math.floor(total - effectiveShipping - 1)),
           )
         : 0;
-    const saving = coupon ? await priceCut(coupon, total - shipping) : used;
+    const saving = coupon ? await priceCut(coupon, total - effectiveShipping) : used;
     check(discount === saving, "Check the latest coupon amount.");
     total = Math.round((total - saving) * 100) / 100;
     const id = randomUUID();
@@ -144,7 +173,7 @@ export async function order({
               .get(member, email))) &&
           total <= rules.limit &&
           rules.limit > 0 &&
-          (!rules.pins.length || rules.pins.includes(pin)),
+          (pickup || !rules.pins.length || rules.pins.includes(pin)),
         "Check cash on delivery eligibility.",
       );
     const invoice = {
@@ -158,6 +187,8 @@ export async function order({
         member,
         fromCart: fromCart === true,
         whatsappOptIn: whatsappOptIn === "yes",
+        pickup,
+        note: cleanNote,
         points: used,
         gift: gift === "yes",
         message: gift ? message : "",
@@ -167,11 +198,11 @@ export async function order({
         discount: saving,
         name,
         phone,
-        address,
-        pin,
+        address: orderAddress,
+        pin: orderPin,
         email,
-        city,
-        state,
+        city: orderCity,
+        state: orderState,
         lang: lang === "hi" ? "hi" : "en",
         requestId: online ? requestId : undefined,
         lines,
@@ -179,7 +210,7 @@ export async function order({
         brand,
         contact,
         total,
-        shipping,
+        shipping: effectiveShipping,
         mode,
         date: new Date(),
       }),
@@ -220,9 +251,11 @@ export async function payment(data) {
         d.phone === data.phone &&
         d.email === data.email &&
         d.shipping === data.shipping &&
-        ["name", "address", "pin", "city", "state"].every(
-          (k) => data[k] === d[k],
-        ) &&
+        Boolean(d.pickup) === Boolean(data.pickup) &&
+        (d.note || "") === (typeof data.note === "string" ? data.note.trim() : "") &&
+        d.name === data.name &&
+        (d.pickup ||
+          ["address", "pin", "city", "state"].every((k) => data[k] === d[k])) &&
         d.lines.length === data.items?.length &&
         d.lines.every((line, i) =>
           ["id", "price", "qty", "option"].every(
@@ -257,7 +290,7 @@ export async function payment(data) {
     "Check your previous order. A payment is pending for this phone.",
   );
   const { id, total, cod } = await order(data);
-  if (mode === "live") {
+  if (mode === "live" && !data.pickup) {
     const weights = JSON.parse((await lookup(id)).details).lines.map(
       (item) => item.grams,
     );
@@ -313,6 +346,7 @@ export async function operations({ id, task, box }) {
   const d = JSON.parse(row.details);
   requireValue(d.mode === mode, "Wrong shop mode.");
   if (task === "shipment") {
+    requireValue(!d.pickup, "Store pickup orders do not need a courier shipment.");
     requireValue(
       mode === "live" && row.status === "packed" && !d.shipment,
       "Check existing shipment.",
@@ -516,12 +550,18 @@ export async function updateOrder({ id, status, next, tracking }) {
   if (["cancelled", "test-refunded"].includes(next)) return await refund(id, next);
   const details = JSON.parse(row.details);
   if (next === "shipped") {
-    requireValue(
-      typeof tracking === "string" && tracking.trim() && tracking.length <= 120,
-      "Enter courier and tracking details.",
-    );
-    details.tracking = tracking.trim();
-    if (details.shipment) details.shipment.review = false;
+    if (details.pickup) {
+      const text = typeof tracking === "string" ? tracking.trim() : "";
+      requireValue(text.length <= 120, "Enter courier and tracking details.");
+      details.tracking = text || "Ready for store pickup";
+    } else {
+      requireValue(
+        typeof tracking === "string" && tracking.trim() && tracking.length <= 120,
+        "Enter courier and tracking details.",
+      );
+      details.tracking = tracking.trim();
+      if (details.shipment) details.shipment.review = false;
+    }
   }
   await db.prepare("UPDATE orders SET status=?,details=? WHERE id=?").run(
     next,

@@ -101,6 +101,8 @@ export async function storefront(req, res, send) {
       status: row.status,
       invoice: d.invoice,
       cod: d.cod,
+      pickup: !!d.pickup,
+      note: d.note || "",
       mode: d.mode,
       ...(row.status === "pending"
         ? {

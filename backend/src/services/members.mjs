@@ -418,6 +418,8 @@ export async function memberData(user, input) {
           shipping,
           discount,
           brand,
+          pickup,
+          note,
         } = JSON.parse(r.details);
         return {
           id: r.id,
@@ -427,6 +429,8 @@ export async function memberData(user, input) {
           shipping,
           discount,
           brand,
+          pickup: !!pickup,
+          note: note || "",
           cases: await db
             .prepare(
               "SELECT kind,state,note,size,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='pickup') pickup,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='refund') payout FROM cases WHERE oid=? ORDER BY rowid DESC",

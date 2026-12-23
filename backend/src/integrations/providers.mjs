@@ -186,14 +186,24 @@ export async function submitParcel(payload) {
 }
 export async function notify(id, d, status) {
   const hi = d.lang === "hi",
-    label = hi
-      ? {
-          paid: "भुगतान हुआ",
-          shipped: "भेज दिया गया",
-          delivered: "पहुंच गया",
-          refunded: "रिफ़ंड हुआ",
-        }[status] || status
-      : status;
+    label = d.pickup
+      ? hi
+        ? {
+            paid: "भुगतान हुआ",
+            shipped: "पिकअप के लिए तैयार",
+            delivered: "ले लिया गया",
+            refunded: "रिफ़ंड हुआ",
+          }[status] || status
+        : { shipped: "ready for pickup", delivered: "picked up" }[status] ||
+          status
+      : hi
+        ? {
+            paid: "भुगतान हुआ",
+            shipped: "भेज दिया गया",
+            delivered: "पहुंच गया",
+            refunded: "रिफ़ंड हुआ",
+          }[status] || status
+        : status;
   const recipient = env.SHOP_MODE === "test" ? env.TEST_EMAIL : d.email;
   if (!recipient || !env.RESEND_API_KEY || !env.MAIL_FROM)
     throw Error("Mail settings missing");
