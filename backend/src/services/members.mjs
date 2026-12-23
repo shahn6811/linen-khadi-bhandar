@@ -7,7 +7,6 @@ import { requireValue as need } from "../validation.mjs";
 import { hash, validPassword, record } from "./access.mjs";
 import { encodeKey, verifiedStep } from "./totp.mjs";
 import { products } from "./catalog.mjs";
-const attempts = new Map();
 const cookieName = (team) => (team ? "lkb_staff" : "lkb_shop");
 function token(req, team) {
   return req.headers.cookie
@@ -129,15 +128,17 @@ export async function identity(req, res, data, team = false) {
     return await session(req, team);
   const name = username(data.username);
   validPassword(data.password);
-  const now = Date.now();
-  for (const [key, a] of attempts) if (a.until < now) attempts.delete(key);
-  const a = attempts.get(name) || { count: 0, until: now + 60000 };
-  need(
-    active < 2 && attempts.size < 1000 && a.count < 6,
-    "Please wait before trying again.",
-  );
-  a.count++;
-  attempts.set(name, a);
+  const now = Date.now(),
+    rateKey = "member:" + name;
+  await db.prepare("DELETE FROM rate_limits WHERE until<=?").run(now);
+  const rl = await db
+    .prepare("SELECT count,until FROM rate_limits WHERE key=?")
+    .get(rateKey);
+  const count = rl && rl.until > now ? rl.count : 0;
+  need(active < 2 && count < 6, "Please wait before trying again.");
+  await db
+    .prepare("INSERT OR REPLACE INTO rate_limits VALUES(?,?,?,?)")
+    .run(rateKey, count + 1, now, rl && rl.until > now ? rl.until : now + 60000);
   active++;
   try {
     if (action === "register") {
@@ -188,7 +189,7 @@ export async function identity(req, res, data, team = false) {
         .prepare("UPDATE members SET salt=?,digest=? WHERE id=? AND salt=?")
         .run(nextSalt, nextDigest, u.id, u.salt);
     }
-    attempts.delete(name);
+    await db.prepare("DELETE FROM rate_limits WHERE key=?").run(rateKey);
     return await establish(req, res, u, team);
   } finally {
     active--;

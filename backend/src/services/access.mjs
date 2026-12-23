@@ -9,8 +9,7 @@ const derive = promisify(scrypt);
 const key = readKey(process.env.ADMIN_TOTP_FILE);
 export const mfa = !!key;
 const maxAge = mode === "live" ? 14400 : 28800;
-let attempts = [],
-  authenticating = false;
+let authenticating = false;
 export async function record(event, reference = null) {
   await db.prepare("INSERT INTO audit(at,event,reference) VALUES(?,?,?)").run(
     new Date().toISOString(),
@@ -84,9 +83,14 @@ export async function authenticate(
     user || (!origin && !req.phoneOrigin && mode === "demo"),
     "Create the owner locally.",
   );
-  attempts = attempts.filter((t) => t > Date.now() - 60000);
+  const now = Date.now(),
+    rateKey = "admin:login";
+  const rl = await db
+    .prepare("SELECT count,until FROM rate_limits WHERE key=?")
+    .get(rateKey);
+  const count = rl && rl.until > now ? rl.count : 0;
   requireValue(
-    !authenticating && attempts.length < 6,
+    !authenticating && count < 6,
     "Please wait before trying again.",
   );
   validPassword(password);
@@ -95,7 +99,9 @@ export async function authenticate(
     requireValue(newPassword !== password, "Choose a different password.");
   }
   authenticating = true;
-  attempts.push(Date.now());
+  await db
+    .prepare("INSERT OR REPLACE INTO rate_limits VALUES(?,?,?,?)")
+    .run(rateKey, count + 1, now, rl && rl.until > now ? rl.until : now + 60000);
   try {
     const accepted =
       !user || timingSafeEqual(user.hash, await hash(password, user.salt));
@@ -137,7 +143,7 @@ export async function authenticate(
             : "Owner created",
       );
     });
-    attempts = [];
+    await db.prepare("DELETE FROM rate_limits WHERE key=?").run(rateKey);
     if (change) {
       await db.prepare("DELETE FROM sessions WHERE kind='owner'").run();
       await db.prepare("DELETE FROM subscriptions WHERE audience='owner'").run();
