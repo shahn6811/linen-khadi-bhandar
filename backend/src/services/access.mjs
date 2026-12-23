@@ -8,7 +8,6 @@ import { readKey, verifiedStep } from "./totp.mjs";
 const derive = promisify(scrypt);
 const key = readKey(process.env.ADMIN_TOTP_FILE);
 export const mfa = !!key;
-const sessions = new Map();
 const maxAge = mode === "live" ? 14400 : 28800;
 let attempts = [],
   authenticating = false;
@@ -25,8 +24,12 @@ export async function history() {
     .prepare("SELECT at,event,reference FROM audit ORDER BY id DESC LIMIT 20")
     .all();
 }
-export function signed(token) {
-  return sessions.get(token) > Date.now();
+export async function signed(token) {
+  if (!token) return false;
+  const row = await db
+    .prepare("SELECT expires FROM sessions WHERE token=? AND kind='owner'")
+    .get(token);
+  return !!row && row.expires > Date.now();
 }
 function cookie(req, res, token) {
   res.setHeader(
@@ -39,7 +42,10 @@ function cookie(req, res, token) {
   );
 }
 export async function logout(req, res, current) {
-  sessions.delete(current);
+  if (current)
+    await db
+      .prepare("DELETE FROM sessions WHERE token=? AND kind='owner'")
+      .run(current);
   cookie(req, res, "");
   await record("Signed out");
 }
@@ -50,14 +56,16 @@ export function validPassword(value) {
   );
 }
 export function hash(password, salt) {
-  // Upgrade earlier scrypt hashes on the next successful sign-in.
+  // v3 keeps scrypt memory safe on small containers while verifying older hashes.
   return derive(
     password,
     salt,
     64,
-    salt.startsWith("v2:")
-      ? { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 }
-      : {},
+    salt.startsWith("v3:")
+      ? { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
+      : salt.startsWith("v2:")
+        ? { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 }
+        : {},
   );
 }
 export async function authenticate(
@@ -69,7 +77,7 @@ export async function authenticate(
 ) {
   const user = await owner();
   requireValue(
-    change ? user && signed(current) : setup === !user,
+    change ? user && (await signed(current)) : setup === !user,
     "Reload this page to sign in.",
   );
   requireValue(
@@ -105,12 +113,12 @@ export async function authenticate(
           : "Incorrect password.",
       );
     }
-    const upgrade = change || !user || !user.salt.startsWith("v2:");
-    const salt = "v2:" + randomUUID();
+    const upgrade = change || !user || !user.salt.startsWith("v3:");
+    const salt = "v3:" + randomUUID();
     const nextHash = upgrade
       ? await hash(change ? newPassword : password, salt)
       : null;
-    if (change) requireValue(signed(current), "Sign in again.");
+    if (change) requireValue(await signed(current), "Sign in again.");
     await transaction(async () => {
       if (upgrade)
         await db.prepare("INSERT OR REPLACE INTO owner VALUES(1,?,?)").run(
@@ -131,15 +139,30 @@ export async function authenticate(
     });
     attempts = [];
     if (change) {
-      sessions.clear();
+      await db.prepare("DELETE FROM sessions WHERE kind='owner'").run();
       await db.prepare("DELETE FROM subscriptions WHERE audience='owner'").run();
     }
-    for (const [id, until] of sessions)
-      if (until <= Date.now()) sessions.delete(id);
-    sessions.delete(current);
-    while (sessions.size >= 5) sessions.delete(sessions.keys().next().value);
+    const now = Date.now();
+    await db
+      .prepare("DELETE FROM sessions WHERE expires<=?")
+      .run(now);
+    if (current)
+      await db
+        .prepare("DELETE FROM sessions WHERE token=? AND kind='owner'")
+        .run(current);
+    const activeSessions = await db
+      .prepare(
+        "SELECT token FROM sessions WHERE kind='owner' ORDER BY expires ASC",
+      )
+      .all();
+    while (activeSessions.length >= 10) {
+      const oldest = activeSessions.shift();
+      await db.prepare("DELETE FROM sessions WHERE token=?").run(oldest.token);
+    }
     const token = randomUUID();
-    sessions.set(token, Date.now() + maxAge * 1000);
+    await db
+      .prepare("INSERT INTO sessions VALUES(?,?,?,?)")
+      .run(token, "owner", null, now + maxAge * 1000);
     cookie(req, res, token);
     return { signed: true, mfa };
   } finally {

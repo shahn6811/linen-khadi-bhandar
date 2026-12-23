@@ -241,7 +241,7 @@ export async function recovery(uid, input) {
     discard("reset:" + uid);
   } else {
     validPassword(password);
-    const salt = "v2:" + randomUUID(),
+    const salt = "v3:" + randomUUID(),
       next = await hash(password, salt);
     await transaction(async () => {
       need(

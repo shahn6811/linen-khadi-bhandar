@@ -145,7 +145,7 @@ export async function manage(input, authorized) {
   else if (action === "staff") {
     need(["stock", "dispatch"].includes(input.role), "Choose a role.");
     const info = await credentials(input, input.role);
-    need(authorized(), "Sign in again.");
+    need(await authorized(), "Sign in again.");
     setup = await create(info);
   } else if (action === "revoke") await revoke(id);
   else if (action === "moderate") {

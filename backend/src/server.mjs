@@ -224,7 +224,7 @@ else if (action === "stock") {
         send({
           error: e.message?.startsWith("Admin: ")
             ? e.message.slice(7)
-            : /^(Check |Test payment|Stock changed)/.test(e.message)
+            : e.public || /^(Check |Test payment|Stock changed)/.test(e.message)
               ? e.message
               : "Unable to process request.",
         });

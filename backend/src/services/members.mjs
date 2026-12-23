@@ -7,8 +7,7 @@ import { requireValue as need } from "../validation.mjs";
 import { hash, validPassword, record } from "./access.mjs";
 import { encodeKey, verifiedStep } from "./totp.mjs";
 import { products } from "./catalog.mjs";
-const sessions = new Map(),
-  attempts = new Map();
+const attempts = new Map();
 const cookieName = (team) => (team ? "lkb_staff" : "lkb_shop");
 function token(req, team) {
   return req.headers.cookie
@@ -17,13 +16,20 @@ function token(req, team) {
     ?.split("=")[1];
 }
 export async function endCustomerSessions(id) {
-  for (const [token, s] of sessions)
-    if (!s.team && s.id === id) sessions.delete(token);
+  await db
+    .prepare("DELETE FROM sessions WHERE kind='customer' AND uid=?")
+    .run(id);
 }
 async function session(req, team) {
-  const id = token(req, team), v = sessions.get(id);
-  if (!v || v.expires < Date.now() || v.team !== team) return null;
-  return await db.prepare("SELECT id,username,role FROM members WHERE id=?").get(v.id);
+  const id = token(req, team);
+  if (!id) return null;
+  const v = await db
+    .prepare("SELECT uid,expires FROM sessions WHERE token=? AND kind=?")
+    .get(id, team ? "staff" : "customer");
+  if (!v || v.expires < Date.now()) return null;
+  return await db
+    .prepare("SELECT id,username,role FROM members WHERE id=?")
+    .get(v.uid);
 }
 export const customer = async (req) => (await session(req, false))?.id || null;
 function setCookie(req, res, team, value) {
@@ -57,7 +63,7 @@ function username(s) {
 export async function credentials(input, role) {
   const name = username(input.username);
   validPassword(input.password);
-  const salt = "v2:" + randomUUID(),
+  const salt = "v3:" + randomUUID(),
     digest = await hash(input.password, salt);
   return { name, salt, digest, role };
 }
@@ -75,7 +81,7 @@ export async function revoke(id) {
     (await db.prepare("DELETE FROM members WHERE id=? AND role!='customer'").run(id)).changes,
     "Staff account not found.",
   );
-  for (const [token, s] of sessions) if (s.id === id) sessions.delete(token);
+  await db.prepare("DELETE FROM sessions WHERE kind='staff' AND uid=?").run(id);
 }
 export async function signCustomer(req, res, email, subject) {
   const user = await transaction(async () => {
@@ -100,15 +106,13 @@ export async function signCustomer(req, res, email, subject) {
   return await establish(req, res, user, false);
 }
 async function establish(req, res, u, team) {
-  for (const [k, v] of sessions)
-    if (v.expires <= Date.now()) sessions.delete(k);
-  sessions.delete(token(req, team));
+  await db.prepare("DELETE FROM sessions WHERE expires<=?").run(Date.now());
+  const old = token(req, team);
+  if (old) await db.prepare("DELETE FROM sessions WHERE token=?").run(old);
   const key = randomUUID();
-  sessions.set(key, {
-    team,
-    id: u.id,
-    expires: setCookie(req, res, team, key),
-  });
+  await db
+    .prepare("INSERT INTO sessions VALUES(?,?,?,?)")
+    .run(key, team ? "staff" : "customer", u.id, setCookie(req, res, team, key));
   if (team) await record("Staff signed in", u.username);
   return { id: u.id, username: u.username, role: u.role };
 }
@@ -116,7 +120,8 @@ let active = 0;
 export async function identity(req, res, data, team = false) {
   const { action } = data;
   if (action === "logout") {
-    sessions.delete(token(req, team));
+    const old = token(req, team);
+    if (old) await db.prepare("DELETE FROM sessions WHERE token=?").run(old);
     setCookie(req, res, team, "");
     return null;
   }
@@ -157,7 +162,7 @@ export async function identity(req, res, data, team = false) {
     const read = async () =>
       await db.prepare("SELECT * FROM members WHERE username=?").get(name);
     const u = await read();
-    const digest = await hash(data.password, u?.salt || "v2:missing");
+    const digest = await hash(data.password, u?.salt || "v3:missing");
     need(
       u &&
         u.id === (await read())?.id &&
@@ -189,6 +194,27 @@ export async function memberData(user, input) {
   }
   const { action, id } = input,
     uid = user.id;
+  if (action === "deleteAccount") {
+    need(user.role === "customer" && input.confirm === true, "Confirm account deletion.");
+    await transaction(async () => {
+      for (const q of [
+        "DELETE FROM sessions WHERE kind='customer' AND uid=?",
+        "DELETE FROM subscriptions WHERE audience=?",
+        "DELETE FROM carts WHERE member=?",
+        "DELETE FROM cart_consent WHERE member=?",
+        "DELETE FROM wishlist WHERE member=?",
+        "DELETE FROM addresses WHERE member=?",
+        "DELETE FROM watches WHERE member=?",
+        "DELETE FROM notes WHERE member=?",
+        "DELETE FROM referrals WHERE member=?",
+        "DELETE FROM google_identity WHERE member=?",
+        "DELETE FROM verified_emails WHERE member=?",
+        "DELETE FROM members WHERE id=? AND role='customer'",
+      ])
+        await db.prepare(q).run(uid);
+    });
+    return { user: null, deleted: true };
+  }
   if (action === "cartMail") {
     need(
       input.accountId === uid && typeof input.enabled === "boolean",

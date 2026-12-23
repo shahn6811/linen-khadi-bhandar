@@ -47,10 +47,10 @@ export async function admin(req, res, send) {
     return send(await teamData(await identity(req, res, input, true), input));
   }
   if (path === "session" && req.method === "GET")
-    return send({ setup: !(await owner()), signed: signed(current), mfa });
+    return send({ setup: !(await owner()), signed: await signed(current), mfa });
   if (path === "login")
     return send(await authenticate(req, res, current, await body(req, 2048)));
-  if (!signed(current)) {
+  if (!(await signed(current))) {
     res.statusCode = 401;
     return send({ error: "Sign in again." });
   }
@@ -91,7 +91,7 @@ export async function admin(req, res, send) {
         ? 200000
         : 16384,
   );
-  check(signed(current));
+  check(await signed(current));
   if (path === "push") return send(await push("owner", data));
   if (path === "logout") await disconnect("owner", data.device);
   if (path === "manage") return send(await manage(data, () => signed(current)));

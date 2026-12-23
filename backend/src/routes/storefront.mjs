@@ -189,8 +189,11 @@ export async function storefront(req, res, send) {
     )
       return send(await recovery(await customer(req), data));
 
-    if (req.url === "/api/member")
-      return send(await memberData(await identity(req, res, data), data));
+    if (req.url === "/api/member") {
+      const result = await memberData(await identity(req, res, data), data);
+      if (result.deleted) await identity(req, res, { action: "logout" });
+      return send(result);
+    }
     if (req.url === "/api/coupon") {
       check(
         (await settings()).features.coupons,

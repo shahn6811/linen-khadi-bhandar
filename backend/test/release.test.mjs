@@ -125,7 +125,9 @@ test("existing owner signs in with the second factor, upgrades storage and recor
   assert.ok(result.signed && result.mfa);
   assert.equal((await history())[0].event, "Signed in");
   assert.deepEqual(Object.keys((await history())[0]), ["at", "event", "reference"]);
-  assert.ok((await db.prepare("SELECT salt FROM owner").get()).salt.startsWith("v2:"));
+  assert.ok(
+    (await db.prepare("SELECT salt FROM owner").get()).salt.startsWith("v3:"),
+  );
 });
 test("read-only live preflight identifies missing launch inputs and pins the database after approval", async () => {
   assert.ok(
