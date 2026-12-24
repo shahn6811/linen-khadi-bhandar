@@ -97,6 +97,12 @@ export function Invoice({ o, config }) {
                 {o.note}
               </p>
             )}
+            {o.gift && (
+              <p>
+                {hi ? "उपहार ऑर्डर" : "Gift order"}
+                {o.message ? " · " + o.message : ""}
+              </p>
+            )}
             <table>
               <thead>
                 <tr>

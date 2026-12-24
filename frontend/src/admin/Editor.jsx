@@ -16,6 +16,7 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
       },
   );
   const [variants, setVariants] = useState(p.options.join(", "));
+  const [pairText, setPairText] = useState((p.pairWith || []).join(", "));
   const selected = variants
     .split(",")
     .map((value) => value.trim().toUpperCase())
@@ -50,6 +51,10 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
         run("product", {
           ...p,
           options: selected,
+          pairWith: pairText
+            .split(",")
+            .map((v) => v.trim().toUpperCase())
+            .filter(Boolean),
           rank: Number(p.rank || 0),
           original: item?.stock,
           weight: Number(p.weight || 0),
@@ -297,6 +302,79 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
               />
             </label>
           </details>
+          <details>
+            <summary>Smart links, occasions &amp; cut options</summary>
+            <label>
+              Colour group code (optional)
+              <input
+                maxLength={40}
+                placeholder="e.g., PURE-LINEN-KURTA"
+                value={p.group || ""}
+                onChange={(e) =>
+                  change({ group: e.target.value.toUpperCase() })
+                }
+              />
+            </label>
+            <small>
+              Give different colour SKUs the same group code to show colour
+              swatches on the product page.
+            </small>
+            <label>
+              Pair it with SKUs (up to 4, comma-separated)
+              <input
+                maxLength={140}
+                placeholder="e.g., LKB2014, LKB2020"
+                value={pairText}
+                onChange={(e) => {
+                  dirty.current = true;
+                  setPairText(e.target.value);
+                }}
+              />
+            </label>
+            <fieldset>
+              <legend>Occasions</legend>
+              {[
+                ["summer", "Summer Office"],
+                ["festive", "Festive / Wedding"],
+                ["daily", "Daily Wear"],
+                ["gift", "Gift Ready"],
+              ].map(([id, label]) => (
+                <label className="toggle" key={id}>
+                  <input
+                    type="checkbox"
+                    checked={(p.occasion || []).includes(id)}
+                    onChange={(e) => {
+                      const prev = p.occasion || [];
+                      change({
+                        occasion: e.target.checked
+                          ? [...prev, id]
+                          : prev.filter((x) => x !== id),
+                      });
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            {p.fabric && (
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={!!p.customCut}
+                  onChange={(e) => change({ customCut: e.target.checked })}
+                />
+                Allow custom cut length (0.25 m steps)
+              </label>
+            )}
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={!!p.swatchSku}
+                onChange={(e) => change({ swatchSku: e.target.checked })}
+              />
+              Mark as fabric swatch / sample pack
+            </label>
+          </details>
         </>
       )}
       {!quick && (
@@ -356,14 +434,14 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
       <h3>Available stock</h3>
       <div className="sizes">
         {keys.map((k) => {
-          const step = p.fabric ? 0.5 : 1;
+          const step = p.fabric ? (p.customCut ? 0.25 : 0.5) : 1;
           const adjust = (delta) =>
             change({
               stock: {
                 ...p.stock,
                 [k]: Math.max(
                   0,
-                  Number((Number(p.stock[k] || 0) + delta).toFixed(1)),
+                  Number((Number(p.stock[k] || 0) + delta).toFixed(2)),
                 ),
               },
             });

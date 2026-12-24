@@ -1,15 +1,33 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { productTitle } from "./Edit.jsx";
 import { Delivery } from "./Delivery.jsx";
 import { Fit } from "./Aftercare.jsx";
-import { ZoomIn, X, Copy, Share2, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  X,
+  Copy,
+  Share2,
+  ChevronLeft,
+  ChevronRight,
+  Video,
+  Sparkles,
+  Plus,
+} from "lucide-react";
 import { money } from "../shared/money.js";
 import { hi } from "../shared/words.js";
-import { units, options } from "./variants.js";
+import { units, options, isCustomCut } from "./variants.js";
 import { Feedback } from "./Account.jsx";
+import {
+  CutCalculator,
+  SizeFinder,
+  TextureLoupe,
+  DispatchEstimator,
+  colorHex,
+} from "./SmartTools.jsx";
 export function ProductDetails({
   account,
   p,
+  products = [],
+  onOpenProduct,
   config,
   photo,
   zoom,
@@ -32,7 +50,29 @@ export function ProductDetails({
   onAuthRedirect,
 }) {
   const start = useRef(null);
+  const [customVal, setCustomVal] = useState(() =>
+    isCustomCut(p, opt) ? opt : "",
+  );
+  useEffect(() => {
+    if (isCustomCut(p, opt)) setCustomVal(opt);
+  }, [p, opt]);
   const gallery = p ? [p.image, ...(p.gallery || [])] : [];
+  const colourSiblings = p.group
+    ? products.filter((x) => x.active && x.group === p.group)
+    : [];
+  const pairedItems = (p.pairWith || [])
+    .map((id) => products.find((x) => x.active && x.id === id && x.id !== p.id))
+    .filter(Boolean);
+  const swatchPack =
+    p.fabric && !p.swatchSku
+      ? products.find(
+          (x) =>
+            x.active &&
+            x.swatchSku &&
+            x.id !== p.id &&
+            options(x).some((o) => available(x, o)),
+        )
+      : null;
   useEffect(() => {
     if (!zoom || gallery.length < 2) return;
     const onKey = (e) => {
@@ -75,14 +115,11 @@ export function ProductDetails({
             );
         }}
       >
-        <button
-          className="zoom"
-          aria-label="Enlarge photo"
+        <TextureLoupe
+          src={gallery[photo] || p.image}
+          alt={p.name}
           onClick={() => setZoom(true)}
-        >
-          <img className="photo" src={gallery[photo] || p.image} alt={p.name} />
-          <ZoomIn />
-        </button>
+        />
         {gallery.length > 1 && (
           <div className="thumbs">
             {gallery.map((url, i) => (
@@ -113,6 +150,35 @@ export function ProductDetails({
           {money(p.price)} {p.fabric ? "/ metre" : ""}
         </strong>
         {p.color && <p>Colour · {p.color}</p>}
+        {colourSiblings.length > 1 && (
+          <div className="colorGroup" aria-label={hi ? "अन्य रंग" : "More colours"}>
+            <small>
+              {hi
+                ? `${colourSiblings.length} रंगों में उपलब्ध`
+                : `Also in ${colourSiblings.length} colours`}
+            </small>
+            <div className="swatchRow">
+              {colourSiblings.map((sib) => {
+                const active = sib.id === p.id;
+                return (
+                  <button
+                    key={sib.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`swatchBtn${active ? " active" : ""}`}
+                    onClick={() => !active && onOpenProduct?.(sib)}
+                  >
+                    <span
+                      className="swatchDot"
+                      style={{ backgroundColor: colorHex(sib.color) }}
+                    />
+                    <span>{sib.color || sib.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <p className="prose">{p.description}</p>
         <div className="sizeLabel">
           <p>{p.fabric ? "Select cut length" : "Select size"}</p>
@@ -148,14 +214,73 @@ export function ProductDetails({
           })}
         </div>
         <small className="stockText">
-          {Number(Math.max(0, remaining(p, opt)).toFixed(1))}{" "}
+          {Number(Math.max(0, remaining(p, opt)).toFixed(2))}{" "}
           {p.fabric ? "m left on roll" : "available in this size"}
         </small>
+        {p.fabric && p.customCut && (
+          <div className="customCutBox">
+            <label>
+              <span>
+                {hi
+                  ? "कस्टम लंबाई (0.25 m के अंतर में, 0.5–25 m)"
+                  : "Custom cut length (0.25 m steps, 0.5–25 m)"}
+              </span>
+              <div className="customCutRow">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0.5"
+                  max="25"
+                  step="0.25"
+                  placeholder="e.g., 1.75"
+                  value={customVal}
+                  onChange={(e) => setCustomVal(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => {
+                    const n = Number(customVal);
+                    const normalized = Number.isFinite(n)
+                      ? String(Math.round(n * 4) / 4)
+                      : "";
+                    if (!isCustomCut(p, normalized)) {
+                      setError(
+                        hi
+                          ? "0.5 से 25 मीटर के बीच 0.25 m के चरण में मान दर्ज करें।"
+                          : "Enter a length between 0.5 and 25 m in 0.25 m steps.",
+                      );
+                      return;
+                    }
+                    setError("");
+                    setOption(normalized);
+                    setCustomVal(normalized);
+                  }}
+                >
+                  {hi ? "लागू करें" : "Apply"}
+                </button>
+              </div>
+            </label>
+            {isCustomCut(p, opt) && (
+              <small className="customCutActive">
+                {hi
+                  ? `चुनी गई कस्टम लंबाई: ${opt} m · ${money(units(p, opt) * p.price)}`
+                  : `Selected custom cut: ${opt} m · ${money(units(p, opt) * p.price)}`}
+              </small>
+            )}
+          </div>
+        )}
         {p.fitNote && (
           <p className="cutNotice" role="note">
             {p.fitNote}
           </p>
         )}
+        {p.fabric ? (
+          <CutCalculator p={p} setOption={setOption} remaining={remaining} />
+        ) : (
+          <SizeFinder p={p} setOption={setOption} available={available} />
+        )}
+        <DispatchEstimator config={config} pickup={false} />
         <label className="checkpin">
           Delivery PIN
           <input
@@ -221,6 +346,112 @@ export function ProductDetails({
         >
           {config.whatsapp ? "Ask on WhatsApp" : "Share on WhatsApp"}
         </a>
+        {config.whatsapp && (
+          <a
+            className="videoReq"
+            target="_blank"
+            rel="noopener noreferrer"
+            href={
+              "https://wa.me/" +
+              config.whatsapp +
+              "?text=" +
+              encodeURIComponent(
+                (hi
+                  ? "कृपया इस उत्पाद का 10-सेकंड का दिन की रोशनी वाला वीडियो भेजें:"
+                  : "Please share a 10-sec daylight video of:") +
+                  " " +
+                  productTitle(p) +
+                  " (" +
+                  p.id +
+                  (p.color ? ", " + p.color : "") +
+                  ") " +
+                  opt +
+                  (p.fabric ? " m" : "") +
+                  " " +
+                  shareUrl,
+              )
+            }
+          >
+            <Video size={15} />
+            <span>
+              {hi
+                ? "दिन की रोशनी में 10-सेकंड का वीडियो मँगवाएँ"
+                : "Request a 10-sec daylight video on WhatsApp"}
+            </span>
+          </a>
+        )}
+        {swatchPack && (
+          <div className="swatchPromo">
+            <Sparkles size={16} />
+            <div>
+              <strong>
+                {hi
+                  ? "पहले कपड़ा छूकर देखें"
+                  : "Feel the fabric before ordering"}
+              </strong>
+              <small>
+                {productTitle(swatchPack)} · {money(swatchPack.price)}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="outline"
+              onClick={() => onOpenProduct?.(swatchPack)}
+            >
+              {hi ? "देखें" : "View"} →
+            </button>
+          </div>
+        )}
+        {pairedItems.length > 0 && (
+          <section className="pairSection">
+            <h3>{hi ? "इसके साथ मैच करें" : "Pair it with"}</h3>
+            {pairedItems.map((pair) => {
+              const pairOpt = options(pair).find((o) => available(pair, o));
+              const canBoth =
+                !offline &&
+                !config.paused &&
+                available(p, opt) &&
+                Boolean(pairOpt);
+              return (
+                <div className="pairCard" key={pair.id}>
+                  <img
+                    src={pair.image}
+                    alt={productTitle(pair)}
+                    loading="lazy"
+                    onClick={() => onOpenProduct?.(pair)}
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      className="pairTitle"
+                      onClick={() => onOpenProduct?.(pair)}
+                    >
+                      {productTitle(pair)}
+                    </button>
+                    <small>
+                      {money(pair.price)}
+                      {pair.fabric ? " / m" : ""}
+                      {pairOpt ? " · " + pairOpt + (pair.fabric ? " m" : "") : ""}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="outline pairAddBtn"
+                    disabled={!canBoth}
+                    onClick={() => {
+                      adjust(p.id, opt, 1);
+                      adjust(pair.id, pairOpt, 1);
+                      show("Your bag");
+                    }}
+                  >
+                    <Plus size={14} />{" "}
+                    {hi ? "दोनों जोड़ें" : "Add both"}
+                  </button>
+                </div>
+              );
+            })}
+          </section>
+        )}
         {[
           [
             p.fabric ? "Fabric details" : "Size guide",

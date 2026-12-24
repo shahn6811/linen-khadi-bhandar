@@ -2,9 +2,10 @@ import { hi } from "../shared/words.js";
 import { productTitle } from "./Edit.jsx";
 import { useState, useEffect } from "react";
 import { Delivery } from "./Delivery.jsx";
-import { Trash2, ArrowLeft } from "lucide-react";
+import { Trash2, ArrowLeft, Gift, Truck } from "lucide-react";
 import { money } from "../shared/money.js";
 import { Addresses, Coupon } from "./Account.jsx";
+import { DispatchEstimator, readTailorNote } from "./SmartTools.jsx";
 export function Bag({
   account,
   deal,
@@ -32,12 +33,20 @@ export function Bag({
   setPickup,
   note,
   setNote,
+  effectiveShipping = 0,
   removeLost,
   offline,
   changed,
 }) {
   const [payment, advance] = useState(false);
   const [preview, simulate] = useState("success");
+  const [isGift, setIsGift] = useState(false);
+  const [giftMsg, setGiftMsg] = useState("");
+  const savedTailor = readTailorNote();
+  const freeThreshold = config.fulfilment?.freeShippingThreshold || 0;
+  const freeRemaining = Math.max(0, Math.round((freeThreshold - subtotal) * 100) / 100);
+  const freePct =
+    freeThreshold > 0 ? Math.min(100, Math.round((subtotal / freeThreshold) * 100)) : 0;
   const [draft, setDraft] = useState(() => {
     const def = account.addresses?.find((x) => x.isDefault);
     return {
@@ -151,9 +160,33 @@ export function Bag({
                     ? hi
                       ? "दुकान से लें · मुफ़्त"
                       : "Store pickup · Free"
-                    : "Shipping · " + money(config.shipping)}
+                    : effectiveShipping === 0 && freeThreshold > 0 && subtotal >= freeThreshold
+                      ? hi
+                        ? "डिलीवरी · मुफ़्त"
+                        : "Shipping · Free"
+                      : "Shipping · " + money(effectiveShipping)}
                 </p>
               )}
+              {!pickup && freeThreshold > 0 && config.shipping > 0 && (
+                <div className="freeShipBar" role="status">
+                  <div className="freeShipHead">
+                    <Truck size={14} />
+                    <span>
+                      {freeRemaining > 0
+                        ? hi
+                          ? `मुफ़्त डिलीवरी के लिए ${money(freeRemaining)} और जोड़ें — या ₹0 में दुकान से लें`
+                          : `Add ${money(freeRemaining)} more for FREE delivery — or pick up at our shop for ₹0`
+                        : hi
+                          ? "मुफ़्त डिलीवरी अनलॉक हो गई!"
+                          : "Free delivery unlocked!"}
+                    </span>
+                  </div>
+                  <div className="freeShipTrack" aria-hidden="true">
+                    <span style={{ width: `${freePct}%` }} />
+                  </div>
+                </div>
+              )}
+              <DispatchEstimator config={config} pickup={pickup} />
               {(config.features?.coupons || deal?.redeem) && (
                 <Coupon {...{ deal, setDeal, subtotal }} />
               )}
@@ -392,6 +425,58 @@ export function Bag({
                 />
                 <small>{note.length}/200</small>
               </label>
+              {savedTailor && (
+                <button
+                  type="button"
+                  className="outline tailorInsert"
+                  onClick={() =>
+                    setNote((prev) =>
+                      prev.includes(savedTailor)
+                        ? prev
+                        : ((prev ? prev + " · " : "") + savedTailor).slice(0, 200),
+                    )
+                  }
+                >
+                  {hi
+                    ? "मेरी सहेजी सिलाई पसंद जोड़ें"
+                    : "Insert my saved tailoring note"}
+                </button>
+              )}
+              <div className="giftBox">
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    name="gift"
+                    value="yes"
+                    checked={isGift}
+                    onChange={(e) => setIsGift(e.target.checked)}
+                  />
+                  <Gift size={15} />
+                  <span>
+                    {hi
+                      ? "यह उपहार है — पैकिंग स्लिप पर कीमत छिपाएँ"
+                      : "This is a gift — hide prices on the packing slip"}
+                  </span>
+                </label>
+                {isGift && (
+                  <label className="field">
+                    <span>{hi ? "उपहार संदेश (वैकल्पिक)" : "Gift message (optional)"}</span>
+                    <textarea
+                      name="message"
+                      rows={2}
+                      maxLength={180}
+                      value={giftMsg}
+                      onChange={(e) => setGiftMsg(e.target.value)}
+                      placeholder={
+                        hi
+                          ? "जैसे: शुभ विवाह / जन्मदिन की शुभकामनाएँ!"
+                          : "e.g., Wishing you a wonderful celebration!"
+                      }
+                    />
+                    <small>{giftMsg.length}/180</small>
+                  </label>
+                )}
+              </div>
               {!pickup && (
                 <Delivery
                   {...{ config, pin }}

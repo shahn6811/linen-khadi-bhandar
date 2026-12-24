@@ -1176,7 +1176,20 @@ Cancelled / Refunded|रद्द / रिफ़ंड
 Load older orders|पुराने ऑर्डर लोड करें
 Display order|दिखाने का क्रम
 Sort products|उत्पाद क्रमबद्ध करें
-Model & fit note (optional)|मॉडल और फ़िट जानकारी (वैकल्पिक)`
+Model & fit note (optional)|मॉडल और फ़िट जानकारी (वैकल्पिक)
+Free delivery above ₹ · 0 off|मुफ़्त डिलीवरी सीमा ₹ · 0 बंद
+Smart links, occasions & cut options|स्मार्ट लिंक, अवसर और कट विकल्प
+Colour group code (optional)|रंग ग्रुप कोड (वैकल्पिक)
+Pair it with SKUs (up to 4, comma-separated)|साथ में जोड़ें SKU (अधिकतम 4, अल्पविराम से अलग)
+Occasions|अवसर
+Summer Office|गर्मी / ऑफ़िस
+Festive / Wedding|त्योहार / शादी
+Daily Wear|रोज़ाना पहनने को
+Gift Ready|उपहार के लिए
+Allow custom cut length (0.25 m steps)|कस्टम लंबाई की अनुमति दें (0.25 m चरण)
+Mark as fabric swatch / sample pack|फ़ैब्रिक स्वैच / सैंपल पैक के रूप में चिह्नित करें
+Show in storefront|स्टोरफ्रंट में दिखाएँ
+Also in colours|अन्य रंगों में भी`
     .split("\n")
     .map((s) => s.split("|")),
 );

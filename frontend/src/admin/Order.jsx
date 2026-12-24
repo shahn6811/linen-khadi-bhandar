@@ -68,8 +68,9 @@ export function Order({ o, run, busy, dirty }) {
               </p>
             )}
             {o.gift && (
-              <p>
-                <strong>Gift Wrap:</strong> {o.message}
+              <p style={{ border: "2px solid #000", padding: 8 }}>
+                <strong>GIFT ORDER — DO NOT INCLUDE PRICES</strong>
+                {o.message ? " · " + o.message : ""}
               </p>
             )}
             <table>
@@ -112,7 +113,11 @@ export function Order({ o, run, busy, dirty }) {
           <strong>Note ·</strong> {o.note}
         </p>
       )}
-      {o.gift && <p>Gift wrap · {o.message}</p>}
+      {o.gift && (
+        <p className="desk" style={{ borderLeft: "4px solid #294939", padding: "8px 12px" }}>
+          <strong>Gift order (hide price) ·</strong> {o.message || "No gift message"}
+        </p>
+      )}
       {o.lines.map((l, i) => (
         <div className="row" key={i}>
           <div>

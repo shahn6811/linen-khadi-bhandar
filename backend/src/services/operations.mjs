@@ -10,6 +10,7 @@ export async function policy() {
   return {
     threshold: 3,
     limit: 0,
+    freeShippingThreshold: 0,
     pins: [],
     days: 0,
     returnDays: 0,
@@ -23,9 +24,10 @@ export async function policy() {
   };
 }
 export async function publicPolicy() {
-  const { limit, pins, days, returnDays } = await policy();
+  const { limit, freeShippingThreshold, pins, days, returnDays } = await policy();
   return {
     limit: mode === "demo" || process.env.ENABLE_COD === "yes" ? limit : 0,
+    freeShippingThreshold: freeShippingThreshold || 0,
     pins,
     days,
     returnDays,
@@ -243,10 +245,11 @@ export async function change(x) {
   const { action, id, note = "", next } = x;
   return transaction(async () => {
     if (action === "policy") {
-      const { threshold, limit, pins, days, returnDays = 0, tax, gstin, seller } = x;
+      const { threshold, limit, freeShippingThreshold = 0, pins, days, returnDays = 0, tax, gstin, seller } = x;
       need(
         integer(threshold, 10000) &&
           integer(limit, 1000000) &&
+          integer(freeShippingThreshold, 100000) &&
           integer(days, 90) &&
           integer(returnDays, 90) &&
           Array.isArray(pins) &&
@@ -263,7 +266,7 @@ export async function change(x) {
         "Check store rules.",
       );
       await db.prepare("INSERT OR REPLACE INTO runtime VALUES('policy',?)").run(
-        JSON.stringify({ threshold, limit, pins, days, returnDays, tax, gstin, seller }),
+        JSON.stringify({ threshold, limit, freeShippingThreshold, pins, days, returnDays, tax, gstin, seller }),
       );
       await db.exec("UPDATE changes SET revision=revision+1");
       return;

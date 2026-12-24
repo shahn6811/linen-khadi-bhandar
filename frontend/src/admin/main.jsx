@@ -885,6 +885,11 @@ function App() {
                         care,
                         measurements,
                         fitNote,
+                        group,
+                        pairWith,
+                        occasion,
+                        customCut,
+                        swatchSku,
                         hindi,
                       } = modal.item;
                       open({
@@ -901,6 +906,11 @@ function App() {
                           care,
                           measurements,
                           fitNote,
+                          group,
+                          pairWith,
+                          occasion,
+                          customCut,
+                          swatchSku,
                           hindi,
                           id: "",
                           active: false,

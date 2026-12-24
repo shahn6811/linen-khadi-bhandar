@@ -42,7 +42,8 @@ const ProductDetails = lazy(() =>
   import("./ProductDetails.jsx").then((m) => ({ default: m.ProductDetails })),
 );
 const Bag = lazy(() => import("./Bag.jsx").then((m) => ({ default: m.Bag })));
-import { units, options } from "./variants.js";
+import { units, options, hasOption } from "./variants.js";
+import { VoiceSearchButton, OCCASIONS, colorHex } from "./SmartTools.jsx";
 import { Account, useAccount, carryBag } from "./Account.jsx";
 const groups = ["All pieces", "Fabrics", "Ready-made"];
 function mapHref(c) {
@@ -105,7 +106,9 @@ function ShopContact({ config: c }) {
 function App() {
   const [compact, setCompact] = useSaved("compact-grid");
   const [limit, setLimit] = useState(12),
-    [kind, setKind] = useState("");
+    [kind, setKind] = useState(""),
+    [occasion, setOccasion] = useState(""),
+    [colorFilter, setColorFilter] = useState("");
   const [photo, setPhoto] = useState(0),
     [zoom, setZoom] = useState(false),
     [copied, setCopied] = useState(false),
@@ -208,11 +211,13 @@ function App() {
     p.set("collection", String(group));
     if (kind) p.set("kind", kind);
     if (size) p.set("size", size);
+    if (occasion) p.set("occasion", occasion);
+    if (colorFilter) p.set("color", colorFilter);
     if (stockOnly) p.set("stock", "1");
     if (sort) p.set("sort", String(sort));
     if (debouncedQuery.trim()) p.set("q", debouncedQuery.trim());
     history.replaceState(null, "", "?" + p.toString());
-  }, [browsing, group, kind, size, stockOnly, sort, debouncedQuery]);
+  }, [browsing, group, kind, size, occasion, colorFilter, stockOnly, sort, debouncedQuery]);
   const product = (id) => products.find((p) => p.id === id);
   const [direct, buy] = useState(null);
   const cartKey = JSON.stringify(bag);
@@ -229,11 +234,16 @@ function App() {
     return () => clearTimeout(timer);
   }, [cartKey, uid]);
   const cart = direct && panel === "Checkout" ? [direct] : bag;
-  const lines = cart.filter((l) => product(l.id)?.options.includes(l.option));
+  const lines = cart.filter((l) => hasOption(product(l.id), l.option));
   const lost = loaded && lines.length < cart.length;
   const cost = (l) =>
     product(l.id).price * units(product(l.id), l.option) * l.qty;
-  const subtotal = lines.reduce((n, l) => n + cost(l), 0);
+  const subtotal = Math.round(lines.reduce((n, l) => n + cost(l), 0) * 100) / 100;
+  const freeThresh = config?.fulfilment?.freeShippingThreshold || 0;
+  const effectiveShipping =
+    pickup || (freeThresh > 0 && subtotal >= freeThresh)
+      ? 0
+      : config?.shipping || 0;
   const deal =
     (offer?.redeem || config?.features?.coupons) &&
     offer?.subtotal === subtotal &&
@@ -241,10 +251,8 @@ function App() {
       ? offer
       : null;
   const total =
-    Math.round(
-      ((pickup ? 0 : config?.shipping || 0) + subtotal - (deal?.discount || 0)) *
-        100,
-    ) / 100;
+    Math.round((effectiveShipping + subtotal - (deal?.discount || 0)) * 100) /
+    100;
   useEffect(() => {
     if (offer && !deal) setOffer(null);
   }, [subtotal, offer]);
@@ -255,11 +263,12 @@ function App() {
       .filter((l) => l.id === p.id && (p.fabric || l.option === o))
       .reduce((n, l) => n + l.qty * units(p, l.option), 0);
   const available = (p, o) =>
-    p.options.includes(o) && remaining(p, o) >= units(p, o);
+    hasOption(p, o) && remaining(p, o) >= units(p, o);
   const [quote, setQuote] = useState("");
   const currentQuote = JSON.stringify([
     config?.shipping,
     config?.version,
+    freeThresh,
     lines.map((l) => [l.id, l.option, l.qty, product(l.id).price]),
   ]);
   const changed = panel === "Checkout" && currentQuote !== quote;
@@ -302,6 +311,8 @@ function App() {
   function clearFilters() {
     setKind("");
     setSize("");
+    setOccasion("");
+    setColorFilter("");
     setStockOnly(false);
     setQuery("");
   }
@@ -331,6 +342,8 @@ function App() {
           setGroup(Number(params.get("collection")) || 0);
           setKind(params.get("kind") || "");
           setSize(params.get("size") || "");
+          setOccasion(params.get("occasion") || "");
+          setColorFilter(params.get("color") || "");
           setStockOnly(params.get("stock") === "1");
           setSort(params.get("sort") || "");
           setQuery(params.get("q") || "");
@@ -343,7 +356,7 @@ function App() {
       if (found) {
         openProduct(found);
         const variant = new URLSearchParams(location.search).get("variant");
-        if (found.options.includes(variant)) setOption(variant);
+        if (hasOption(found, variant)) setOption(variant);
       } else if (loaded) {
         setItem("");
         show("Details");
@@ -390,14 +403,16 @@ function App() {
       localStorage.setItem("bagUpdated-" + uid, String(Date.now()));
     } catch {}
     dismiss(false);
-    const line = bag.find((l) => l.id === id && l.option === option);
-    setBag(
-      line
-        ? bag
+    setBag((prev) => {
+      const line = prev.find((l) => l.id === id && l.option === option);
+      return line
+        ? prev
             .map((l) => (l === line ? { ...l, qty: l.qty + delta } : l))
             .filter((l) => l.qty > 0)
-        : [...bag, { id, option, qty: 1 }],
-    );
+        : delta > 0
+          ? [...prev, { id, option, qty: delta }]
+          : prev;
+    });
   }
   async function track(id) {
     const controller = new AbortController();
@@ -504,7 +519,7 @@ function App() {
         redeem: !!deal?.redeem,
         coupon: deal?.redeem ? "" : deal?.code || "",
         discount: deal?.discount || 0,
-        shipping: pickup ? 0 : config.shipping,
+        shipping: effectiveShipping,
         termsVersion: config.version,
         items: lines.map((l) => ({ ...l, price: product(l.id).price })),
       };
@@ -605,9 +620,12 @@ function App() {
     ).slice(0, 160);
   }, [config, p, panel]);
   useEffect(() => {
-    if (p && !p.options.includes(opt)) setOption(p.options[0]);
+    if (p && opt && !hasOption(p, opt)) setOption(p.options[0]);
   }, [p, opt]);
-  useEffect(() => setLimit(12), [size, stockOnly, group, query, sort, kind]);
+  useEffect(
+    () => setLimit(12),
+    [size, stockOnly, group, query, sort, kind, occasion, colorFilter],
+  );
   const matches = products
     .filter((p) => search(p, debouncedQuery))
     .sort((a, b) => (sort ? (a.price - b.price) * Number(sort) : 0));
@@ -616,8 +634,36 @@ function App() {
       (!kind || p.kind === kind) &&
       (!group || group === (p.fabric ? 1 : 2)) &&
       (!size || (!p.fabric && available(p, size))) &&
+      (!occasion || (p.occasion || []).includes(occasion)) &&
+      (!colorFilter ||
+        String(p.color || "").toLowerCase() === colorFilter.toLowerCase()) &&
       (!stockOnly || options(p).some((o) => available(p, o))),
   );
+  const availableColors = [
+    ...new Map(
+      products
+        .filter((p) => p.color?.trim())
+        .map((p) => [p.color.trim().toLowerCase(), p.color.trim()]),
+    ).values(),
+  ].slice(0, 12);
+  const activeOccasions = OCCASIONS.filter(([id]) =>
+    products.some((p) => (p.occasion || []).includes(id)),
+  );
+  const buyAgainItems = uid
+    ? [
+        ...new Map(
+          (account.orders || [])
+            .filter((o) => ["delivered", "shipped", "packed", "paid", "test-paid"].includes(o.status))
+            .flatMap((o) => o.lines || [])
+            .map((l) => {
+              const prod = product(l.id);
+              if (!prod || !available(prod, l.option)) return null;
+              return [l.id + ":" + l.option, { p: prod, option: l.option }];
+            })
+            .filter(Boolean),
+        ).values(),
+      ].slice(0, 6)
+    : [];
   const nav = (
     <>
       <button onClick={() => selectCollection(0, "")}>Shop all</button>
@@ -949,9 +995,56 @@ function App() {
             </button>
           ))}
         </div>
-        {(query || kind || size || stockOnly) && (
+        {(activeOccasions.length > 0 || availableColors.length > 1) && (
+          <div className="smartFilterStrip">
+            {activeOccasions.map(([id, en, hiLabel]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={occasion === id}
+                className={`occPill${occasion === id ? " active" : ""}`}
+                onClick={() => setOccasion(occasion === id ? "" : id)}
+              >
+                {hi ? hiLabel : en}
+              </button>
+            ))}
+            {availableColors.length > 1 && (
+              <div className="colorFilterDots" role="group" aria-label={hi ? "रंग से छाँटें" : "Filter by colour"}>
+                {availableColors.map((col) => {
+                  const active = colorFilter.toLowerCase() === col.toLowerCase();
+                  return (
+                    <button
+                      key={col}
+                      type="button"
+                      title={col}
+                      aria-label={col}
+                      aria-pressed={active}
+                      className={`dotBtn${active ? " active" : ""}`}
+                      onClick={() => setColorFilter(active ? "" : col)}
+                    >
+                      <span
+                        className="swatchDot"
+                        style={{ backgroundColor: colorHex(col) }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+        {(query || kind || size || occasion || colorFilter || stockOnly) && (
           <button className="reset" onClick={clearFilters}>
-            {[query, kind, size, stockOnly ? "In stock" : ""]
+            {[
+              query,
+              kind,
+              size,
+              occasion
+                ? OCCASIONS.find(([id]) => id === occasion)?.[hi ? 2 : 1]
+                : "",
+              colorFilter,
+              stockOnly ? "In stock" : "",
+            ]
               .filter(Boolean)
               .join(" · ")}{" "}
             <X size={15} />
@@ -1086,6 +1179,36 @@ function App() {
           </button>
         )}
       </div>
+      {buyAgainItems.length > 0 && (
+        <section className="recent buyAgain">
+          <h2>{hi ? "फिर से खरीदें" : "Buy again"}</h2>
+          <div>
+            {buyAgainItems.map(({ p: it, option: prevOpt }) => (
+              <div className="buyAgainCard" key={it.id + prevOpt}>
+                <button type="button" onClick={() => detail(it)}>
+                  <img loading="lazy" src={it.image} alt={productTitle(it)} />
+                  <span>{productTitle(it)}</span>
+                  <small>
+                    {prevOpt}
+                    {it.fabric ? " m" : ""} · {money(it.price * units(it, prevOpt))}
+                  </small>
+                </button>
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={offline || config.paused}
+                  onClick={() => {
+                    adjust(it.id, prevOpt, 1);
+                    show("Your bag");
+                  }}
+                >
+                  <Plus size={14} /> {hi ? "जोड़ें" : "Add"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {recent.some(product) && (
         <section className="recent">
           <h2>Recently viewed</h2>
@@ -1362,17 +1485,29 @@ function App() {
             )}
             {panel === "Our story" && <p className="prose">{config.story}</p>}
             {panel === "Search" && (
-              <input
-                type="search"
-                aria-label="Search collection"
-                autoFocus
-                placeholder="Search fabrics and garments"
-                value={query}
-                onChange={(e) => {
-                  setGroup(0);
-                  setQuery(e.target.value);
-                }}
-              />
+              <div className="searchRow">
+                <input
+                  type="search"
+                  aria-label="Search collection"
+                  autoFocus
+                  placeholder={
+                    hi
+                      ? "लिनन, खादी, सफ़ेद, कुर्ता खोजें…"
+                      : "Search fabrics, garments or Hinglish (e.g. safed kurta)"
+                  }
+                  value={query}
+                  onChange={(e) => {
+                    setGroup(0);
+                    setQuery(e.target.value);
+                  }}
+                />
+                <VoiceSearchButton
+                  onResult={(txt) => {
+                    setGroup(0);
+                    setQuery(txt);
+                  }}
+                />
+              </div>
             )}
             {["Search", "Saved"].includes(panel) &&
               (panel === "Saved"
@@ -1533,6 +1668,8 @@ function App() {
                   <ProductDetails
                   key={p.id}
                   account={account}
+                  products={products}
+                  onOpenProduct={detail}
                   {...{
                     p,
                     config,
@@ -1567,6 +1704,7 @@ function App() {
                         JSON.stringify([
                           config.shipping,
                           config.version,
+                          freeThresh,
                           [[p.id, opt, 1, p.price]],
                         ]),
                       );
@@ -1670,6 +1808,7 @@ function App() {
                   setPickup,
                   note,
                   setNote,
+                  effectiveShipping,
                   offline,
                   changed,
                 }}

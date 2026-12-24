@@ -49,7 +49,7 @@ export async function order({
     typeof note === "string" && cleanNote.length <= 200,
     "Order note must be 200 characters or fewer.",
   );
-  const effectiveShipping = pickup ? 0 : shipping;
+  const rules = await policy();
   if (online)
     check(
       termsVersion === version && acceptTerms === "yes",
@@ -59,11 +59,6 @@ export async function order({
   check(member || flags.guestCheckout, "Sign in before placing an order.");
   check(!coupon || flags.coupons, "Coupons are currently unavailable.");
   check(!paused, "Check back soon. Checkout is temporarily paused.");
-  check(
-    (quotedShipping === undefined && effectiveShipping === 0) ||
-      quotedShipping === effectiveShipping,
-    "Check delivery charges. Review your bag again.",
-  );
   if (!pickup && !online && pins.length)
     check(pins.includes(pin), "Check delivery PIN. This area is not served.");
   check(Array.isArray(items) && items.length && items.length <= 100);
@@ -109,7 +104,7 @@ export async function order({
       "Test payment declined. Nothing was charged.",
     );
   return transaction(async () => {
-    let total = effectiveShipping;
+    let subtotalAmt = 0;
     const available = new Map(
       (await products())
         .filter((p) => p.active)
@@ -122,18 +117,27 @@ export async function order({
         p && Number.isInteger(qty) && qty > 0 && qty <= 99 && price === p.price,
         "Check your bag. A product or price changed.",
       );
-      check(p.options.includes(option));
+      const customOk =
+        p.fabric &&
+        p.customCut &&
+        typeof option === "string" &&
+        /^\d+(?:\.\d{1,2})?$/.test(option) &&
+        String(Number(option)) === option &&
+        Number(option) >= 0.5 &&
+        Number(option) <= 25 &&
+        Math.abs(Math.round(Number(option) * 4) - Number(option) * 4) < 1e-6;
+      check(p.options.includes(option) || customOk, "Check selected cut length or size.");
       const variant = p.fabric ? "roll" : option,
-        units = qty * (p.fabric ? Number(option) : 1);
+        units = Math.round(qty * (p.fabric ? Number(option) : 1) * 100) / 100;
       check(
         (await db
           .prepare(
-            "UPDATE stock SET qty=qty-? WHERE sku=? AND variant=? AND qty>=?",
+            "UPDATE stock SET qty=ROUND(qty-?,2) WHERE sku=? AND variant=? AND qty>=?",
           )
           .run(units, id, variant, units)).changes,
         "Stock changed. Please review your bag.",
       );
-      total += units * p.price;
+      subtotalAmt = Math.round((subtotalAmt + units * p.price) * 100) / 100;
       lines.push({
         id,
         name: p.name,
@@ -147,7 +151,26 @@ export async function order({
         grams: p.weight ? Math.ceil(p.weight * units) : 0,
       });
     }
-    check(!gift && typeof message === "string" && message.length <= 180);
+    const effectiveShipping =
+      pickup ||
+      (rules.freeShippingThreshold > 0 &&
+        subtotalAmt >= rules.freeShippingThreshold)
+        ? 0
+        : shipping;
+    check(
+      (quotedShipping === undefined && effectiveShipping === 0) ||
+        quotedShipping === effectiveShipping,
+      "Check delivery charges. Review your bag again.",
+    );
+    let total = Math.round((subtotalAmt + effectiveShipping) * 100) / 100;
+    const isGift = gift === "yes";
+    check(
+      (!gift || gift === "yes") &&
+        typeof message === "string" &&
+        message.length <= 180,
+      "Keep gift message under 180 characters.",
+    );
+    const giftMsg = isGift ? message.trim() : "";
     const used =
       redeem && !coupon
         ? Math.min(
@@ -159,8 +182,7 @@ export async function order({
     check(discount === saving, "Check the latest coupon amount.");
     total = Math.round((total - saving) * 100) / 100;
     const id = randomUUID();
-    const cod = result === "cod",
-      rules = await policy();
+    const cod = result === "cod";
     if (cod)
       check(
         (mode === "demo" ||
@@ -195,8 +217,8 @@ export async function order({
         pickup,
         note: cleanNote,
         points: used,
-        gift: gift === "yes",
-        message: gift ? message : "",
+        gift: isGift,
+        message: giftMsg,
         cod,
         invoice,
         coupon,
@@ -234,7 +256,7 @@ async function release(id, status) {
     if (!row) return;
     if (row.status !== "pending") return;
     for (const l of JSON.parse(row.details).lines)
-      await db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
+      await db.prepare("UPDATE stock SET qty=ROUND(qty+?,2) WHERE sku=? AND variant=?").run(
         l.units,
         l.id,
         l.variant,
@@ -332,6 +354,8 @@ export async function payment(data) {
         d.email === data.email &&
         d.shipping === data.shipping &&
         Boolean(d.pickup) === Boolean(data.pickup) &&
+        Boolean(d.gift) === (data.gift === "yes") &&
+        (d.message || "") === (data.gift === "yes" && typeof data.message === "string" ? data.message.trim() : "") &&
         (d.note || "") === (typeof data.note === "string" ? data.note.trim() : "") &&
         d.name === data.name &&
         (d.pickup ||
@@ -578,7 +602,7 @@ export async function refund(id, status = "test-refunded") {
       "No refundable test order",
     );
     for (const l of JSON.parse(row.details).lines)
-      await db.prepare("UPDATE stock SET qty=qty+? WHERE sku=? AND variant=?").run(
+      await db.prepare("UPDATE stock SET qty=ROUND(qty+?,2) WHERE sku=? AND variant=?").run(
         l.units,
         l.id,
         l.variant,

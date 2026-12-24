@@ -91,7 +91,7 @@ export function Desk({
     (e) => {
       e.preventDefault();
       const input = Object.fromEntries(new FormData(e.currentTarget));
-      for (const k of ["limit", "days", "returnDays", "threshold", "cost", "qty", "tax"])
+      for (const k of ["limit", "freeShippingThreshold", "days", "returnDays", "threshold", "cost", "qty", "tax"])
         if (k in input) input[k] = Number(input[k]);
       if (action === "policy")
         input.pins = input.pins.split(/[,\s]+/).filter(Boolean);
@@ -623,6 +623,7 @@ export function Desk({
         <form onSubmit={submit("policy")}>
           {[
             ["limit", "COD maximum ₹ · 0 disables"],
+            ["freeShippingThreshold", "Free delivery above ₹ · 0 off"],
             ["days", "Estimated days · 0 hides"],
             ["returnDays", "Return window (days · 0 manual)"],
             ["threshold", "Low stock threshold"],

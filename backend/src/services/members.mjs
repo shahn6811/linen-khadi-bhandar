@@ -538,6 +538,8 @@ export async function memberData(user, input) {
           brand,
           pickup,
           note,
+          gift,
+          message,
           deliveredAt,
         } = JSON.parse(r.details);
         return {
@@ -550,6 +552,8 @@ export async function memberData(user, input) {
           brand,
           pickup: !!pickup,
           note: note || "",
+          gift: !!gift,
+          message: gift ? message || "" : "",
           deliveredAt: deliveredAt || null,
           cases: casesByOrder.get(r.id) || [],
           status: r.status,

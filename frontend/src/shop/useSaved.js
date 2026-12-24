@@ -26,11 +26,14 @@ export function useSaved(key, user = null) {
   const value = saved.storage === storage ? saved.value : read();
   if (saved.storage !== storage) set({ storage, value });
   function write(next) {
-    const v = typeof next === "function" ? next(value) : next;
-    try {
-      store().setItem(storage, JSON.stringify(v));
-    } catch {}
-    set({ storage, value: v });
+    set((prev) => {
+      const cur = prev.storage === storage ? prev.value : read();
+      const v = typeof next === "function" ? next(cur) : next;
+      try {
+        store().setItem(storage, JSON.stringify(v));
+      } catch {}
+      return { storage, value: v };
+    });
   }
   return [value, write];
 }

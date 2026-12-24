@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from "react";
 import { Bell, UserRound, MapPin, Trash2 } from "lucide-react";
 import { money } from "../shared/money.js";
 import { hi } from "../shared/words.js";
+import { readTailorNote, saveTailorNote } from "./SmartTools.jsx";
 import { notify, Permission } from "../shared/Alerts.jsx";
 export async function post(url, data, extraHeaders = {}) {
   const controller = new AbortController();
@@ -276,6 +277,8 @@ export function Account({ account: a, track, detail, show, config }) {
     [editingAddr, setEditingAddr] = useState(null),
     [confirmDelete, setConfirmDelete] = useState(false),
     [reviewPreview, setReviewPreview] = useState(""),
+    [tailorDraft, setTailorDraft] = useState(() => readTailorNote()),
+    [tailorSaved, setTailorSaved] = useState(false),
     [status, message] = useState(""),
     [sending, send] = useState(false),
     [seconds, tick] = useState(0),
@@ -714,7 +717,49 @@ export function Account({ account: a, track, detail, show, config }) {
               </button>
             ))}
           </div>
-          <div className="memberContent">
+              <div className="memberContent">
+                <section className="tailorCard">
+                  <label>
+                    <strong>
+                      {hi ? "मेरा सिलाई / फ़िट नोट" : "My tailoring / fit note"}
+                    </strong>
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={tailorDraft}
+                      onChange={(e) => {
+                        setTailorSaved(false);
+                        setTailorDraft(e.target.value);
+                      }}
+                      placeholder={
+                        hi
+                          ? "जैसे: 40 सीना, ढीली बाजू पसंद"
+                          : "e.g., 40 chest, prefers relaxed sleeves"
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={() => {
+                      saveTailorNote(tailorDraft);
+                      setTailorSaved(true);
+                    }}
+                  >
+                    {tailorSaved
+                      ? hi
+                        ? "सहेजा गया ✓"
+                        : "Saved ✓"
+                      : hi
+                        ? "सहेजें"
+                        : "Save note"}
+                  </button>
+                  <small>
+                    {hi
+                      ? "इस डिवाइस पर सहेजा जाता है — चेकआउट में एक क्लिक में जोड़ें।"
+                      : "Saved on this device for 1-tap insert at checkout."}
+                  </small>
+                </section>
             {section === "Notifications" && (
               <section className="desk">
                 <h3>Notifications</h3>
