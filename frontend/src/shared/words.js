@@ -1176,7 +1176,36 @@ Cancelled / Refunded|रद्द / रिफ़ंड
 Load older orders|पुराने ऑर्डर लोड करें
 Display order|दिखाने का क्रम
 Sort products|उत्पाद क्रमबद्ध करें
-Model & fit note (optional)|मॉडल और फ़िट जानकारी (वैकल्पिक)`
+Model & fit note (optional)|मॉडल और फ़िट जानकारी (वैकल्पिक)
+Preview on your photo|अपनी फ़ोटो पर देखें
+Match with your photo|अपनी फ़ोटो से रंग मिलाएँ
+Close photo preview|फ़ोटो प्रीव्यू बंद करें
+Your photo stays on your device — never uploaded.|आपकी फ़ोटो सिर्फ़ आपके डिवाइस पर रहती है — कभी अपलोड नहीं होती।
+Preview mode|प्रीव्यू मोड
+Overlay|ऊपर रखें
+Side by side|साथ में देखें
+Add a photo of yourself to compare this fabric colour against your skin tone.|अपनी फ़ोटो जोड़ें और देखें कि यह कपड़ा आपके रंग के साथ कैसा लगता है।
+Add a photo of yourself to position this product over it.|अपनी फ़ोटो जोड़ें और इस उत्पाद को उस पर रखकर देखें।
+Choose photo|फ़ोटो चुनें
+Take photo|फ़ोटो खींचें
+JPG, PNG or WebP · up to 20 MB|JPG, PNG या WebP · अधिकतम 20 MB
+Your photo|आपकी फ़ोटो
+Drag product to reposition|उत्पाद को खींचकर सही जगह रखें
+Choose product photo|उत्पाद की फ़ोटो चुनें
+Size|आकार
+Opacity|पारदर्शिता
+Rotate|घुमाएँ
+Blend white background|सफ़ेद बैकग्राउंड मिलाएँ
+Reset|रीसेट करें
+Change photo|फ़ोटो बदलें
+Remove photo|फ़ोटो हटाएँ
+Save preview|प्रीव्यू सहेजें
+Saving…|सहेज रहे हैं…
+Manual visual preview for colour & styling — not AI fitting.|रंग और स्टाइल देखने का सरल प्रीव्यू — यह AI फ़िटिंग नहीं है।
+Please choose a JPG, PNG, or WebP photo.|कृपया JPG, PNG या WebP फ़ोटो चुनें।
+Photo is too large. Please pick one under 20 MB.|फ़ोटो बहुत बड़ी है। कृपया 20 MB से छोटी फ़ोटो चुनें।
+Could not read this photo. Please try a JPG, PNG, or WebP.|यह फ़ोटो पढ़ी नहीं जा सकी। कृपया JPG, PNG या WebP फ़ोटो चुनें।
+Could not save preview image. Please try another photo.|प्रीव्यू इमेज सहेजी नहीं जा सकी। कृपया दूसरी फ़ोटो आज़माएँ।`
     .split("\n")
     .map((s) => s.split("|")),
 );
