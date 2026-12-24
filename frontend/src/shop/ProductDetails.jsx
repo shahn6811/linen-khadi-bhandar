@@ -1,23 +1,12 @@
-import { useRef, useEffect, useState, lazy, Suspense } from "react";
+import { useRef, useEffect } from "react";
 import { productTitle } from "./Edit.jsx";
 import { Delivery } from "./Delivery.jsx";
 import { Fit } from "./Aftercare.jsx";
-import {
-  ZoomIn,
-  X,
-  Copy,
-  Share2,
-  ChevronLeft,
-  ChevronRight,
-  Camera,
-} from "lucide-react";
+import { ZoomIn, X, Copy, Share2, ChevronLeft, ChevronRight } from "lucide-react";
 import { money } from "../shared/money.js";
 import { hi } from "../shared/words.js";
 import { units, options } from "./variants.js";
 import { Feedback } from "./Account.jsx";
-const PhotoPreview = lazy(() =>
-  import("./PhotoPreview.jsx").then((m) => ({ default: m.PhotoPreview })),
-);
 export function ProductDetails({
   account,
   p,
@@ -43,7 +32,6 @@ export function ProductDetails({
   onAuthRedirect,
 }) {
   const start = useRef(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const gallery = p ? [p.image, ...(p.gallery || [])] : [];
   useEffect(() => {
     if (!zoom || gallery.length < 2) return;
@@ -109,16 +97,6 @@ export function ProductDetails({
             ))}
           </div>
         )}
-        <button
-          type="button"
-          className="previewTrigger"
-          onClick={() => setPreviewOpen(true)}
-        >
-          <Camera size={16} />
-          <span>
-            {p.fabric ? "Match with your photo" : "Preview on your photo"}
-          </span>
-        </button>
       </div>
       <div className="info">
         <div className="meta">
@@ -352,18 +330,6 @@ export function ProductDetails({
             <X />
           </button>
         </div>
-      )}
-      {previewOpen && (
-        <Suspense fallback={null}>
-          <PhotoPreview
-            p={p}
-            brand={config?.brand}
-            gallery={gallery}
-            photo={photo}
-            setPhoto={setPhoto}
-            onClose={() => setPreviewOpen(false)}
-          />
-        </Suspense>
       )}
     </div>
   );
