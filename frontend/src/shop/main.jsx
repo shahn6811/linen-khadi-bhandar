@@ -1244,10 +1244,56 @@ function App() {
                 <h3>Delivery</h3>
                 <p className="prose">
                   {config?.policies ||
-                    "This is a private preview. No items are shipped."}
+                    (config?.mode === "test"
+                      ? hi
+                        ? "परीक्षण स्टोर — अभी असली ऑर्डर नहीं भेजे जाते।"
+                        : "Test store — no real orders are shipped yet."
+                      : config?.mode === "live"
+                        ? hi
+                          ? "डिलीवरी, पिकअप और वापसी के नियम नीचे देखें।"
+                          : "See shipping, pickup and return rules below."
+                        : "This is a private preview. No items are shipped.")}
                 </p>
+                <h3>{hi ? "दुकान से लें · मुफ़्त" : "Store pickup · Free"}</h3>
+                <p>
+                  {config.location || config.brand}
+                  {config.hours ? " · " + config.hours : ""}
+                  {config.features?.showMap && (config.mapUrl || config.location) && (
+                    <>
+                      {" "}
+                      <a
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href={mapHref(config)}
+                      >
+                        {hi ? "दिशा-निर्देश ↗" : "Directions ↗"}
+                      </a>
+                    </>
+                  )}
+                </p>
+                {config.fulfilment?.limit > 0 && (
+                  <>
+                    <h3>{hi ? "डिलीवरी पर भुगतान (COD)" : "Cash on delivery"}</h3>
+                    <p>
+                      {hi
+                        ? `सत्यापित खाते पर ${money(config.fulfilment.limit)} तक उपलब्ध।`
+                        : `Available up to ${money(config.fulfilment.limit)} on verified accounts.`}
+                    </p>
+                  </>
+                )}
+                {config.fulfilment?.returnDays > 0 && (
+                  <>
+                    <h3>{hi ? "वापसी और बदलाव" : "Returns & exchanges"}</h3>
+                    <p>
+                      {hi
+                        ? `डिलीवरी के ${config.fulfilment.returnDays} दिनों के भीतर अनुरोध करें।`
+                        : `Request within ${config.fulfilment.returnDays} days of delivery.`}
+                    </p>
+                  </>
+                )}
                 {(online || !!config.pins.length || !!config.shipping) && (
                   <>
+                    <h3>{hi ? "होम डिलीवरी" : "Home delivery"}</h3>
                     <p>Shipping per order · {money(config.shipping)}</p>
                     <input
                       aria-label="Check PIN code"
