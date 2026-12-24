@@ -247,6 +247,7 @@ export async function cancelPending({
   requestId,
   member = null,
   ownerOverride = false,
+  force = false,
 }) {
   check(typeof id === "string" && id.trim(), "Order unavailable.");
   const row = await lookup(id.trim());
@@ -260,48 +261,57 @@ export async function cancelPending({
     "Sign in or use the same device to cancel this pending order.",
   );
   check(row.status === "pending", "This order can no longer be cancelled here.");
-  if (online && !d.cod) {
+  const ownerForce = ownerOverride && force === true;
+  if (online && !d.cod && !ownerForce) {
     let linkId = d.link;
-    if (!linkId) {
-      const recovered = await findLink(row.id, d.total);
-      if (recovered?.id) {
-        linkId = recovered.id;
-        d.link = recovered.id;
-        d.url = recovered.url;
-        await db
-          .prepare("UPDATE orders SET details=? WHERE id=? AND status='pending'")
-          .run(JSON.stringify(d), row.id);
-      } else if (Date.now() - Date.parse(d.date) < 60000) {
-        check(
-          false,
-          "Payment link is still being confirmed. Wait a minute and try again.",
-        );
+    try {
+      if (!linkId) {
+        const recovered = await findLink(row.id, d.total);
+        if (recovered?.id) {
+          linkId = recovered.id;
+          d.link = recovered.id;
+          d.url = recovered.url;
+          await db
+            .prepare("UPDATE orders SET details=? WHERE id=? AND status='pending'")
+            .run(JSON.stringify(d), row.id);
+        } else if (Date.now() - Date.parse(d.date) < 60000) {
+          check(
+            false,
+            "Payment link is still being confirmed. Wait a minute and try again.",
+          );
+        }
       }
-    }
-    if (linkId) {
-      const state = await gateway(row.id, d.total, linkId);
-      if (state === "paid") {
-        await db
-          .prepare("UPDATE orders SET status='paid' WHERE id=? AND status='pending'")
-          .run(row.id);
-        check(false, "Payment already received. Refresh your order status.");
-      }
-      if (state === "partially_paid") {
-        check(false, "Payment is partially received. Contact the shop.");
-      }
-      if (state === "created") {
-        const cancelled = await cancelLink(row.id, d.total, linkId);
-        if (cancelled === "paid") {
+      if (linkId) {
+        const state = await gateway(row.id, d.total, linkId);
+        if (state === "paid") {
           await db
             .prepare("UPDATE orders SET status='paid' WHERE id=? AND status='pending'")
             .run(row.id);
           check(false, "Payment already received. Refresh your order status.");
         }
-        check(
-          ["cancelled", "expired"].includes(cancelled),
-          "Could not cancel payment link yet. Please retry in a moment.",
-        );
+        if (state === "partially_paid") {
+          check(false, "Payment is partially received. Contact the shop.");
+        }
+        if (state === "created") {
+          const cancelled = await cancelLink(row.id, d.total, linkId);
+          if (cancelled === "paid") {
+            await db
+              .prepare("UPDATE orders SET status='paid' WHERE id=? AND status='pending'")
+              .run(row.id);
+            check(false, "Payment already received. Refresh your order status.");
+          }
+          check(
+            ["cancelled", "expired"].includes(cancelled),
+            "Could not cancel payment link yet. Please retry in a moment.",
+          );
+        }
       }
+    } catch (e) {
+      if (e.public || e.message?.startsWith("Admin: ")) throw e;
+      throw Error(
+        (ownerOverride ? "Admin: " : "") +
+          (e.message || "Could not verify payment status with Razorpay."),
+      );
     }
   }
   await release(row.id, "cancelled");

@@ -157,7 +157,11 @@ export async function admin(req, res, send) {
   else if (path === "settings") await saveSettings(data);
   else if (path === "product") await saveProduct(data, false);
   else if (path === "operations" && data.task === "cancel-pending")
-    await cancelPending({ id: data.id, ownerOverride: true });
+    await cancelPending({
+      id: data.id,
+      ownerOverride: true,
+      force: data.force === true,
+    });
   else if (path === "operations") await operations(data);
   else if (path === "order") await updateOrder(data);
   else throw Error();
@@ -173,7 +177,9 @@ export async function admin(req, res, send) {
           data.task === "refund"
             ? "Requested refund"
             : data.task === "cancel-pending"
-              ? "Cancelled pending order"
+              ? data.force === true
+                ? "Force-cancelled pending order"
+                : "Cancelled pending order"
               : "Requested shipment",
         order: "Order marked " + data.next,
       }[path],

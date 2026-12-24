@@ -142,21 +142,44 @@ export function Order({ o, run, busy, dirty }) {
         </p>
       )}
       {o.status === "pending" && o.mode && o.mode !== "demo" && (
-        <button
-          type="button"
-          className="wide outline"
-          disabled={busy}
-          onClick={() => {
-            if (
-              askDialog(
-                "Verify payment with Razorpay, cancel the link if unpaid, and release reserved stock?",
+        <>
+          <button
+            type="button"
+            className="wide outline"
+            disabled={busy}
+            onClick={() => {
+              if (
+                askDialog(
+                  "Verify payment with Razorpay, cancel the link if unpaid, and release reserved stock?",
+                )
               )
-            )
-              run("operations", { task: "cancel-pending", id: o.id });
-          }}
-        >
-          Verify &amp; cancel pending order
-        </button>
+                run("operations", { task: "cancel-pending", id: o.id });
+            }}
+          >
+            Verify &amp; cancel pending order
+          </button>
+          {!o.link && Date.now() - Date.parse(o.date) > 3600000 && (
+            <button
+              type="button"
+              className="wide outline"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  askDialog(
+                    "Confirm you checked Razorpay and NO payment was received for this order. Force-cancel and restock items?",
+                  )
+                )
+                  run("operations", {
+                    task: "cancel-pending",
+                    id: o.id,
+                    force: true,
+                  });
+              }}
+            >
+              Force-cancel (verified unpaid in Razorpay)
+            </button>
+          )}
+        </>
       )}
       {o.tracking && <p>Tracking · {o.tracking}</p>}
       {o.status === "packed" && (

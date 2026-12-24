@@ -59,14 +59,23 @@ test("cancelPending fails closed on findLink outage, rejects partially_paid, can
     globalThis.fetch = origFetch;
   });
 
-  // 1. findLink outage fails closed (no stock released)
+  // 1. findLink outage fails closed (no stock released); customer force is ignored; owner force releases
   const o1 = await seedOrder(undefined);
   globalThis.fetch = async () => {
     throw Error("network down");
   };
-  await assert.rejects(() => cancelPending({ id: o1.id, requestId: o1.reqId }));
+  await assert.rejects(() => cancelPending({ id: o1.id, requestId: o1.reqId, force: true }));
+  await assert.rejects(
+    () => cancelPending({ id: o1.id, ownerOverride: true }),
+    /^Error: Admin: network down$/,
+  );
   assert.equal((await lookup(o1.id)).status, "pending");
   assert.equal((await db.prepare("SELECT qty FROM stock WHERE sku='SKU1'").get()).qty, 2);
+  const f1 = await cancelPending({ id: o1.id, ownerOverride: true, force: true });
+  assert.equal(f1.status, "cancelled");
+  assert.equal((await lookup(o1.id)).status, "cancelled");
+  assert.equal((await db.prepare("SELECT qty FROM stock WHERE sku='SKU1'").get()).qty, 3);
+  await db.prepare("UPDATE stock SET qty=2 WHERE sku='SKU1'").run();
 
   // 2. partially_paid blocks cancellation
   const o2 = await seedOrder("plink_part");

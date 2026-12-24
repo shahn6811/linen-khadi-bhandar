@@ -10,10 +10,12 @@ export async function findLink(id, total) {
       signal: AbortSignal.timeout(12000),
     },
   );
-  if (!response.ok) throw Error("Lookup unavailable");
+  if (response.status === 404) return null;
+  if (!response.ok)
+    throw Error("Razorpay lookup failed (HTTP " + response.status + ").");
   const result = await response.json();
   if (!Array.isArray(result.payment_links) || result.payment_links.length > 1)
-    throw Error("Link review required");
+    throw Error("Multiple Razorpay links found; review in Razorpay dashboard.");
   if (!result.payment_links.length) return null;
   const item = result.payment_links[0];
   validate(item, id, Math.round(total * 100));
@@ -69,7 +71,8 @@ export async function gateway(id, total, link, brand) {
           }),
     },
   );
-  if (!res.ok) throw Error("Payment provider unavailable");
+  if (!res.ok)
+    throw Error("Razorpay check failed (HTTP " + res.status + ").");
   const d = await res.json();
   validate(d, id, amount);
   if (link) {
@@ -95,7 +98,8 @@ export async function cancelLink(id, total, link) {
       headers: auth(),
     },
   );
-  if (!res.ok) throw Error("Payment cancellation unavailable");
+  if (!res.ok)
+    throw Error("Razorpay cancellation failed (HTTP " + res.status + ").");
   const d = await res.json();
   validate(d, id, amount);
   if (d.id !== link) throw Error("Payment mismatch");
