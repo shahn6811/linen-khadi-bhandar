@@ -22,7 +22,7 @@ import { storefront } from "./routes/storefront.mjs";
 const [action, id, key, value] = process.argv.slice(2);
 if (online && action)
   throw Error("Use the authenticated dashboard for gateway mode.");
-// await assertEnvironment(db, mode);
+if (mode === "live") await assertEnvironment(db, mode);
 if (action === "orders")
   console.dir(
     (await db.prepare("SELECT * FROM orders").all()).map((r) => ({
