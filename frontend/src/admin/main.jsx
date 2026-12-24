@@ -884,6 +884,7 @@ function App() {
                         description,
                         care,
                         measurements,
+                        fitNote,
                         hindi,
                       } = modal.item;
                       open({
@@ -899,6 +900,7 @@ function App() {
                           description,
                           care,
                           measurements,
+                          fitNote,
                           hindi,
                           id: "",
                           active: false,

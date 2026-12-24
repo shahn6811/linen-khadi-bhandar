@@ -42,18 +42,19 @@ export async function storefrontProducts() {
     );
 }
 export async function saveProduct(
-  { id, name, price, fabric, color, weight, active, stock, version, original, photo, hindi, description = "", care = "", measurements = "", gallery, kind = "", rank = 0, options },
+  { id, name, price, fabric, color, weight, active, stock, version, original, photo, hindi, description = "", care = "", measurements = "", fitNote = "", gallery, kind = "", rank = 0, options },
   draft = false,
 ) {
   const write = async () => {
     if (hindi !== undefined)
-      requireValue(hindi && ["name","description","care","measurements","color","kind"].every((k) => typeof (hindi[k] ?? "") === "string" && (hindi[k] ?? "").length <= (k === "name" ? 90 : 1200)), "Check Hindi details.");
+      requireValue(hindi && ["name","description","care","measurements","color","kind","fitNote"].every((k) => typeof (hindi[k] ?? "") === "string" && (hindi[k] ?? "").length <= (k === "name" ? 90 : k === "fitNote" ? 180 : 1200)), "Check Hindi details.");
     const old = (await products()).find((p) => p.id === id);
     requireValue(/^[A-Z0-9][A-Z0-9_-]{1,31}$/.test(id) && typeof id === "string", "Use a 2–32 character SKU.");
     requireValue(old ? old.version === version && old.fabric === fabric && Object.keys(old.stock).every((k) => original?.[k] === old.stock[k]) : !version, "SKU already exists or stock changed. Refresh before editing.");
     requireValue(typeof name === "string" && name.trim() && name.length <= 90 && typeof color === "string" && color.length <= 50 && typeof active === "boolean" && typeof fabric === "boolean", "Check product details.");
     requireValue(Number.isInteger(price) && price > 0 && price <= 10000000 && Number.isInteger(weight) && weight >= 0 && weight < 100000, "Enter a valid price and weight.");
     requireValue([description, care, measurements].every((t) => typeof t === "string" && t.length <= 1200), "Keep each description under 1,200 characters.");
+    requireValue(typeof fitNote === "string" && fitNote.length <= 180, "Keep the model & fit note under 180 characters.");
     requireValue(typeof kind === "string" && kind.length <= 40 && Number.isInteger(rank) && rank >= 0 && rank <= 99999, "Check type and display order.");
     options ??= old?.options || (fabric ? ["1.5", "2", "2.5"] : Object.keys(stock));
     requireValue(Array.isArray(options) && options.length > 0 && options.length <= 20 && new Set(options).size === options.length && options.every((o) => typeof o === "string" && (fabric ? String(Number(o)) === o && Number(o) > 0 && Number(o) <= 100 && Number.isInteger(Number(o) * 2) : /^[A-Z0-9][A-Z0-9 -]{0,11}$/.test(o))), "Use distinct sizes or half-metre cut lengths.");
@@ -77,7 +78,7 @@ export async function saveProduct(
     if (mode === "live" && active)
       requireValue(!old?.sample && image?.startsWith("/photos/") && weight && color.trim(), "Provide photo, colour and weight.");
     requireValue(image || (draft && !active), "Choose a product photo.");
-    await db.prepare("INSERT INTO inventory VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(id, JSON.stringify({ id, name: name.trim(), hindi: hindi ?? old?.hindi, kind: kind.trim(), rank, options, sample: old?.sample === true, color: color.trim(), weight, price, fabric, active, image, description, care, measurements, gallery: extra, version: (version || 0) + 1 }));
+    await db.prepare("INSERT INTO inventory VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(id, JSON.stringify({ id, name: name.trim(), hindi: hindi ?? old?.hindi, kind: kind.trim(), rank, options, sample: old?.sample === true, color: color.trim(), weight, price, fabric, active, image, description, care, measurements, fitNote: fitNote.trim(), gallery: extra, version: (version || 0) + 1 }));
   };
   return draft ? write() : transaction(write);
 }

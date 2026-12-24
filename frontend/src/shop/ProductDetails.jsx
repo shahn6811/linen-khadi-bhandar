@@ -151,6 +151,11 @@ export function ProductDetails({
           {Number(Math.max(0, remaining(p, opt)).toFixed(1))}{" "}
           {p.fabric ? "m left on roll" : "available in this size"}
         </small>
+        {p.fitNote && (
+          <p className="cutNotice" role="note">
+            {p.fitNote}
+          </p>
+        )}
         <label className="checkpin">
           Delivery PIN
           <input

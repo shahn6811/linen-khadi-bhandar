@@ -65,6 +65,7 @@ export function localise(p) {
     "care",
     "description",
     "measurements",
+    "fitNote",
   ])
     result[k] = p.hindi?.[k]?.trim() || t(p[k] || "");
   return result;

@@ -1175,7 +1175,8 @@ Pending COD / Counter|लंबित COD / काउंटर भुगता�
 Cancelled / Refunded|रद्द / रिफ़ंड
 Load older orders|पुराने ऑर्डर लोड करें
 Display order|दिखाने का क्रम
-Sort products|उत्पाद क्रमबद्ध करें`
+Sort products|उत्पाद क्रमबद्ध करें
+Model & fit note (optional)|मॉडल और फ़िट जानकारी (वैकल्पिक)`
     .split("\n")
     .map((s) => s.split("|")),
 );

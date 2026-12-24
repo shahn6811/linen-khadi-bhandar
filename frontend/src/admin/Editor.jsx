@@ -283,6 +283,19 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
                 />
               </label>
             ))}
+            <label>
+              Model &amp; fit note (optional)
+              <input
+                maxLength={180}
+                placeholder={
+                  p.fabric
+                    ? "e.g., Styling reference photo · 44 in width"
+                    : "e.g., Model is 5'9\" wearing M · Relaxed fit"
+                }
+                value={p.fitNote || ""}
+                onChange={(e) => change({ fitNote: e.target.value })}
+              />
+            </label>
           </details>
         </>
       )}
@@ -306,12 +319,13 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
               "description",
               "measurements",
               "care",
+              "fitNote",
             ].map((k, i) => (
               <label key={k}>
-                {["उत्पाद का नाम", "रंग", "प्रकार", "विवरण", "माप", "देखभाल"][i]}
+                {["उत्पाद का नाम", "रंग", "प्रकार", "विवरण", "माप", "देखभाल", "मॉडल और फ़िट जानकारी"][i]}
                 <textarea
-                  rows={i < 3 ? 1 : 3}
-                  maxLength={i < 3 ? 90 : 1200}
+                  rows={i < 3 || k === "fitNote" ? 1 : 3}
+                  maxLength={k === "fitNote" ? 180 : i < 3 ? 90 : 1200}
                   value={p.hindi?.[k] || ""}
                   onChange={(e) =>
                     change({ hindi: { ...p.hindi, [k]: e.target.value } })
