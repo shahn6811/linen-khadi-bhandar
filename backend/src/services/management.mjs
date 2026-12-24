@@ -8,6 +8,7 @@ import { credentials, create, revoke } from "./members.mjs";
 import { products } from "./catalog.mjs";
 import { updateOrder } from "./orders.mjs";
 import { record } from "./access.mjs";
+import { removePhoto } from "./media.mjs";
 const day = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 function date(s) {
   need(
@@ -211,6 +212,22 @@ export async function manage(input, authorized) {
           .run(input.status, input.member, id, input.at)).changes,
       "Refresh to see the latest review.",
     );
+  } else if (action === "deleteReview") {
+    await transaction(async () => {
+      const media = await db
+        .prepare("SELECT photo FROM review_media WHERE member=? AND sku=?")
+        .get(input.member, id);
+      const del = await db
+        .prepare("DELETE FROM reviews WHERE member=? AND sku=? AND at=?")
+        .run(input.member, id, input.at);
+      need(del.changes, "Refresh to see the latest review.");
+      if (media?.photo) {
+        await removePhoto(media.photo);
+        await db
+          .prepare("DELETE FROM review_media WHERE member=? AND sku=?")
+          .run(input.member, id);
+      }
+    });
   } else throw Error();
   await record(
     "Manager · " + action,

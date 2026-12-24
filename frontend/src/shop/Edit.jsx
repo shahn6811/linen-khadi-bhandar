@@ -1,5 +1,5 @@
 import { ArrowUpRight, ArrowRight, ArrowLeft } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState, useEffect } from "react";
 import { money } from "../shared/money.js";
 import { hi } from "../shared/words.js";
 export function productTitle(p) {
@@ -10,8 +10,20 @@ export function productTitle(p) {
 }
 function Rail({ title, items, detail, heart }) {
   const ref = useRef();
+  const [bounds, setBounds] = useState({ start: true, end: false });
+  const syncBounds = () => {
+    const el = ref.current;
+    if (!el) return;
+    setBounds({
+      start: el.scrollLeft <= 2,
+      end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 2,
+    });
+  };
+  useEffect(() => {
+    syncBounds();
+  }, [items.length]);
   const move = (dir) =>
-    ref.current.scrollBy({
+    ref.current?.scrollBy({
       left: dir * ref.current.clientWidth * 0.8,
       behavior: "smooth",
     });
@@ -21,19 +33,34 @@ function Rail({ title, items, detail, heart }) {
       <div className="editHead">
         <h2>{title}</h2>
         <div>
-          <button aria-label="Previous" onClick={() => move(-1)}>
+          <button
+            aria-label="Previous"
+            disabled={bounds.start}
+            onClick={() => move(-1)}
+          >
             <ArrowLeft />
           </button>
-          <button aria-label="Next" onClick={() => move(1)}>
+          <button
+            aria-label="Next"
+            disabled={bounds.end}
+            onClick={() => move(1)}
+          >
             <ArrowRight />
           </button>
         </div>
       </div>
-      <div className="railTrack" ref={ref}>
+      <div className="railTrack" ref={ref} onScroll={syncBounds}>
         {items.map((p) => (
           <article key={p.id}>
             <button className="editItem" onClick={() => detail(p)}>
-              <img loading="lazy" src={p.image} alt="" />
+              <img
+                loading="lazy"
+                src={p.image}
+                alt={productTitle(p)}
+                onError={(e) => {
+                  e.currentTarget.style.visibility = "hidden";
+                }}
+              />
               <span>{productTitle(p)}</span>
               <small>
                 {money(p.price)}
@@ -152,29 +179,82 @@ export function Edit({ products, detail, heart, select, arrivals }) {
 }
 export function CompareTray({ compare, product, choose, detail }) {
   const items = compare.map(product).filter(Boolean);
+  if (!items.length) return null;
+  const rows = [
+    [
+      hi ? "प्रकार" : "Type",
+      (p) => (p.fabric ? (hi ? "कपड़ा" : "Fabric") : hi ? "रेडीमेड" : "Ready-made"),
+    ],
+    [hi ? "रंग" : "Colour", (p) => p.color || "—"],
+    [
+      hi ? "कीमत" : "Price",
+      (p) => money(p.price) + (p.fabric ? (hi ? " / मी" : " / m") : ""),
+    ],
+    [
+      hi ? "विकल्प" : "Options",
+      (p) =>
+        p.options.map((o) => (p.fabric ? o + " m" : o)).join(" · "),
+    ],
+    [
+      hi ? "उपलब्धता" : "Stock",
+      (p) => {
+        const ok = p.options.some((o) =>
+          p.fabric ? p.stock.roll >= Number(o) : p.stock[o] > 0,
+        );
+        return ok
+          ? hi
+            ? "उपलब्ध"
+            : "In stock"
+          : hi
+            ? "उपलब्ध नहीं"
+            : "Sold out";
+      },
+    ],
+    [hi ? "देखभाल" : "Care", (p) => p.care || "—"],
+  ];
   return (
-    items.length > 0 && (
-      <div className="compareTray">
-        {items.map((p) => (
-          <article key={p.id}>
-            <button onClick={() => detail(p)}>
-              <img loading="lazy" src={p.image} alt="" />
-              {productTitle(p)}
-              <small>
-                {money(p.price)}
-                {p.fabric ? " / m" : ""}
-              </small>
-              <small>{p.options.join(" · ")}</small>
-            </button>
-            <button
-              aria-label="Remove"
-              onClick={() => choose(compare.filter((v) => v !== p.id))}
-            >
-              ×
-            </button>
-          </article>
-        ))}
-      </div>
-    )
+    <div className="compareScroll" style={{ overflowX: "auto" }}>
+      <table className="compareTable">
+        <thead>
+          <tr>
+            <th />
+            {items.map((p) => (
+              <th key={p.id}>
+                <button
+                  type="button"
+                  onClick={() => detail(p)}
+                  style={{ display: "grid", gap: 6, textAlign: "left" }}
+                >
+                  <img
+                    loading="lazy"
+                    src={p.image}
+                    alt={productTitle(p)}
+                    style={{ width: 72, aspectRatio: "4/5", objectFit: "cover", borderRadius: 6 }}
+                  />
+                  <span>{productTitle(p)}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={"Remove " + productTitle(p)}
+                  onClick={() => choose(compare.filter((v) => v !== p.id))}
+                >
+                  × {hi ? "हटाएँ" : "Remove"}
+                </button>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([label, fn]) => (
+            <tr key={label}>
+              <th>{label}</th>
+              {items.map((p) => (
+                <td key={p.id}>{fn(p)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

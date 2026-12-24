@@ -1,4 +1,5 @@
 import React from "react";
+import { hi } from "./words.js";
 
 export class ErrorBoundary extends React.Component {
   state = { error: null };
@@ -24,8 +25,12 @@ export class ErrorBoundary extends React.Component {
           fontFamily: "system-ui, sans-serif",
         }}
       >
-        <h1>Something went wrong</h1>
-        <p>We ran into an unexpected display error. Your saved data is safe.</p>
+        <h1>{hi ? "कुछ गड़बड़ हो गई" : "Something went wrong"}</h1>
+        <p>
+          {hi
+            ? "अप्रत्याशित प्रदर्शन त्रुटि हुई। आपका सहेजा गया डेटा सुरक्षित है।"
+            : "We ran into an unexpected display error. Your saved data is safe."}
+        </p>
         <div
           style={{
             display: "flex",
@@ -38,10 +43,10 @@ export class ErrorBoundary extends React.Component {
             className="primary"
             onClick={() => this.setState({ error: null })}
           >
-            Try again
+            {hi ? "फिर कोशिश करें" : "Try again"}
           </button>
           <button className="outline" onClick={() => location.reload()}>
-            Reload page
+            {hi ? "पेज फिर से लोड करें" : "Reload page"}
           </button>
         </div>
       </main>

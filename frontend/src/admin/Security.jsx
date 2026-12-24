@@ -18,6 +18,13 @@ export function Authenticator() {
 }
 export function Security({ security, busy, run, dirty }) {
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState("");
+  const events = (security.events || []).filter((e) =>
+    [e.event, e.reference, e.actor, e.ip]
+      .join(" ")
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase()),
+  );
   return (
     <div className="account">
       <h3>Two-step sign-in</h3>
@@ -84,9 +91,16 @@ export function Security({ security, busy, run, dirty }) {
         </form>
       </details>
       <h3>Recent activity</h3>
-      <p>Last 20 account, catalogue and order actions</p>
+      <p>Last {security.events?.length || 0} account, catalogue, order and access events</p>
+      <input
+        type="search"
+        aria-label="Filter audit log"
+        placeholder="Filter by action or reference"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      />
       <ol>
-        {security.events.map(({ at, event, reference }, i) => (
+        {events.map(({ at, event, reference }, i) => (
           <li key={i}>
             {event}
             <small>
@@ -95,6 +109,7 @@ export function Security({ security, busy, run, dirty }) {
             </small>
           </li>
         ))}
+        {!events.length && <li>No matching events</li>}
       </ol>
     </div>
   );

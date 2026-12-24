@@ -1838,36 +1838,3 @@ summary {
     display: none;
   }
 }
-@media print {
-  body:has(.drawer[aria-label="Order status"]),
-  body:has(.drawer[aria-label="Order status"]) #root {
-    overflow: visible !important;
-    background: white;
-    color: black;
-    height: auto;
-  }
-  #root:has(.drawer[aria-label="Order status"]) > :not(.overlay),
-  .drawer[aria-label="Order status"] button,
-  .drawer[aria-label="Order status"] a {
-    display: none !important;
-  }
-  .overlay:has(.drawer[aria-label="Order status"]),
-  .drawer[aria-label="Order status"],
-  .drawer[aria-label="Order status"] .row {
-    position: static;
-    display: block;
-    overflow: visible;
-    max-width: none;
-    max-height: none;
-    width: auto;
-    height: auto;
-    background: white;
-    box-shadow: none;
-    animation: none;
-    transform: none;
-    padding: 0;
-  }
-  .drawer[aria-label="Order status"] .line {
-    break-inside: avoid;
-  }
-}

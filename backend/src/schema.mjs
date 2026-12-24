@@ -81,4 +81,13 @@ CREATE INDEX IF NOT EXISTS reviews_status_at ON reviews(status,at);
 CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
 CREATE INDEX IF NOT EXISTS sessions_kind_uid ON sessions(kind,uid);
 CREATE INDEX IF NOT EXISTS counter_sales_day ON counter_sales(day);`);
+
+  // Additive audit columns for actor, client IP, and scrubbed metadata.
+  const auditCols = new Set(
+    (await db.prepare("PRAGMA table_info(audit)").all()).map((c) => c.name),
+  );
+  for (const col of ["actor", "ip", "meta"]) {
+    if (!auditCols.has(col))
+      await db.exec(`ALTER TABLE audit ADD COLUMN ${col} TEXT`);
+  }
 }

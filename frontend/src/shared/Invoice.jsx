@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { useState, useEffect } from "react";
 import { money } from "./money.js";
 import { hi } from "./words.js";
-export function Invoice({ o }) {
+export function Invoice({ o, config }) {
   const [print, set] = useState(false);
   useEffect(() => {
     if (print) {
@@ -25,6 +25,35 @@ export function Invoice({ o }) {
   )
     return null;
   const { seller, tax, gstin } = o.invoice || {};
+  const statusLabel = o.pickup
+    ? hi
+      ? {
+          paid: "भुगतान मिला",
+          "test-paid": "टेस्ट भुगतान सफल",
+          packed: "पैक हुआ",
+          shipped: "पिकअप के लिए तैयार",
+          delivered: "ले लिया गया",
+          "cod-due": "दुकान पर भुगतान",
+        }[o.status] || o.status
+      : { shipped: "Ready for pickup", delivered: "Picked up" }[o.status] ||
+        o.status
+    : hi
+      ? {
+          paid: "भुगतान मिला",
+          "test-paid": "टेस्ट भुगतान सफल",
+          packed: "पैक हुआ",
+          shipped: "भेजा गया",
+          delivered: "पहुँच गया",
+          "cod-due": "डिलीवरी पर भुगतान",
+        }[o.status] || o.status
+      : {
+          paid: "Paid",
+          "test-paid": "Test paid",
+          packed: "Packed",
+          shipped: "Shipped",
+          delivered: "Delivered",
+          "cod-due": "Cash on delivery",
+        }[o.status] || o.status;
   return (
     <>
       <button type="button" className="outline" onClick={() => set(true)}>
@@ -42,15 +71,32 @@ export function Invoice({ o }) {
               {new Date(o.date).toLocaleDateString(hi ? "hi-IN" : "en-IN")}
             </p>
             <p>
-              {o.cod ? (o.pickup ? "Pay at counter" : "Cash on delivery") : "Prepaid"} ·{" "}
-              {o.pickup && o.status === "shipped"
-                ? "Ready for pickup"
-                : o.pickup && o.status === "delivered"
-                  ? "Picked up"
-                  : o.status}
+              {o.cod
+                ? o.pickup
+                  ? hi
+                    ? "दुकान पर भुगतान"
+                    : "Pay at counter"
+                  : hi
+                    ? "डिलीवरी पर भुगतान"
+                    : "Cash on delivery"
+                : hi
+                  ? "अग्रिम भुगतान"
+                  : "Prepaid"}{" "}
+              · {statusLabel}
             </p>
-            {o.pickup && <p>Fulfilment · Store pickup</p>}
-            {o.note && <p>Note · {o.note}</p>}
+            {o.pickup && (
+              <p>
+                {hi ? "वितरण · दुकान से लें" : "Fulfilment · Store pickup"}
+                {config?.location ? " · " + config.location : ""}
+                {config?.hours ? " · " + config.hours : ""}
+              </p>
+            )}
+            {o.note && (
+              <p>
+                {hi ? "नोट · " : "Note · "}
+                {o.note}
+              </p>
+            )}
             <table>
               <thead>
                 <tr>

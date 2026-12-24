@@ -13,7 +13,13 @@ function Title({ name }) {
     <>
       {lead}{" "}
       <em
-        className={lead.length <= 13 && accent.length <= 10 ? "own-line" : ""}
+        className={
+          document.documentElement.lang !== "hi" &&
+          lead.length <= 13 &&
+          accent.length <= 10
+            ? "own-line"
+            : ""
+        }
       >
         {accent}
       </em>
@@ -149,7 +155,7 @@ export function Featured({ pieces, detail, heart, blocked, texture }) {
               ? "Unstitched · by the metre"
               : "The ready-to-wear edit"}
           </div>
-          <h1 className={piece.name.length > 32 ? "longTitle" : ""}>
+          <h1 className={productTitle(piece).length > 32 ? "longTitle" : ""}>
             <Title name={productTitle(piece)} />
           </h1>
           <div className="editionPrice">
@@ -203,7 +209,7 @@ export function Featured({ pieces, detail, heart, blocked, texture }) {
       </div>
       <button
         className="portrait"
-        aria-label={"Open " + piece.name}
+        aria-label={"Open " + productTitle(piece)}
         onClick={() => detail(piece)}
         {...hoverGuard}
       >
@@ -211,10 +217,13 @@ export function Featured({ pieces, detail, heart, blocked, texture }) {
           <img
             key={p.id}
             src={p.image}
-            alt={p.name}
+            alt={productTitle(p)}
             aria-hidden={active !== i}
             fetchPriority={i === 0 ? "high" : "auto"}
             draggable="false"
+            onError={(e) => {
+              e.currentTarget.style.opacity = "0";
+            }}
             className={
               (active === i ? "show" : "") + (p.fabric ? " textile" : "")
             }

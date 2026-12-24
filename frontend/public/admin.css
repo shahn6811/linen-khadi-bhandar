@@ -1016,6 +1016,18 @@ strong {
   letter-spacing: -0.055em;
   font-variant-numeric: tabular-nums;
 }
+.daySales b,
+.cards strong,
+.record div,
+.entry b,
+.ticket strong,
+.manager table {
+  font-variant-numeric: tabular-nums;
+}
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 @media (max-width: 740px) {
   strong {
     font-size: 27px;

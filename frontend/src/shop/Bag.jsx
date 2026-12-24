@@ -1,6 +1,6 @@
 import { hi } from "../shared/words.js";
 import { productTitle } from "./Edit.jsx";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Delivery } from "./Delivery.jsx";
 import { Trash2, ArrowLeft } from "lucide-react";
 import { money } from "../shared/money.js";
@@ -38,9 +38,40 @@ export function Bag({
 }) {
   const [payment, advance] = useState(false);
   const [preview, simulate] = useState("success");
+  const [draft, setDraft] = useState(() => {
+    const def = account.addresses?.find((x) => x.isDefault);
+    return {
+      name: def?.name || account.user?.name || "",
+      phone: def?.phone || account.user?.phone || "",
+      address: def?.address || "",
+      city: def?.city || "",
+      state: def?.state || "",
+      email: def?.email || account.user?.email || "",
+    };
+  });
+  useEffect(() => {
+    const def = account.addresses?.find((x) => x.isDefault);
+    if (def && !pin && def.pin) setPin(def.pin);
+    setDraft((prev) => ({
+      name: prev.name || def?.name || account.user?.name || "",
+      phone: prev.phone || def?.phone || account.user?.phone || "",
+      address: prev.address || def?.address || "",
+      city: prev.city || def?.city || "",
+      state: prev.state || def?.state || "",
+      email: prev.email || def?.email || account.user?.email || "",
+    }));
+  }, [account.user?.id, account.user?.name, account.user?.phone, account.user?.email, account.addresses?.length]);
+  const contactMatchesVerified =
+    !online ||
+    (!!account.user?.email &&
+      draft.email.trim().toLowerCase() === account.user.email.toLowerCase()) ||
+    (!!account.user?.phone && draft.phone.trim() === account.user.phone);
+  const hasVerifiedContact =
+    !online || !!account.user?.email || !!account.user?.phone;
   const eligible =
     config.fulfilment?.limit > 0 &&
-    (!online || !!account.user?.email || !!account.user?.phone) &&
+    hasVerifiedContact &&
+    contactMatchesVerified &&
     total <= config.fulfilment.limit &&
     (pickup ||
       !config.fulfilment.pins.length ||
@@ -71,14 +102,14 @@ export function Bag({
                   ) : (
                     <div className="qty">
                       <button
-                        aria-label="Reduce quantity"
+                        aria-label={`Reduce ${productTitle(p)} ${l.option}`}
                         onClick={() => adjust(l.id, l.option, -1)}
                       >
                         {l.qty === 1 ? <Trash2 size={15} /> : "−"}
                       </button>
                       {l.qty}
                       <button
-                        aria-label="Increase quantity"
+                        aria-label={`Increase ${productTitle(p)} ${l.option}`}
                         disabled={!available(p, l.option) || l.qty >= 99}
                         onClick={() => adjust(l.id, l.option, 1)}
                       >
@@ -140,8 +171,17 @@ export function Bag({
                     })
                   }
                 >
-                  Use reward points
+                  {hi
+                    ? `रिवॉर्ड अंक उपयोग करें (₹${Math.min(account.points, Math.floor(subtotal - 1))})`
+                    : `Use reward points (₹${Math.min(account.points, Math.floor(subtotal - 1))})`}
                 </button>
+              )}
+              {deal && !deal.redeem && account.points > 0 && (
+                <small>
+                  {hi
+                    ? "कूपन के साथ रिवॉर्ड अंक एक साथ लागू नहीं होते।"
+                    : "Reward points cannot be combined with a coupon."}
+                </small>
               )}
               <h3>Total · {money(total)}</h3>
             </div>
@@ -219,7 +259,27 @@ export function Bag({
                   {config.hours ? " · " + config.hours : ""}
                 </p>
               )}
-              {!pickup && <Addresses {...{ account, setPin }} />}
+              {!pickup && (
+                <Addresses
+                  {...{ account, setPin }}
+                  onSelect={(v) => {
+                    if (!v) return;
+                    setPin(v.pin || "");
+                    setDraft({
+                      name: v.name || "",
+                      phone: v.phone || "",
+                      address: online
+                        ? v.address || ""
+                        : [v.address, v.city, v.state]
+                            .filter(Boolean)
+                            .join(", "),
+                      city: v.city || "",
+                      state: v.state || "",
+                      email: v.email || account.user?.email || "",
+                    });
+                  }}
+                />
+              )}
               {online ? (
                 <>
                   <details open>
@@ -285,7 +345,18 @@ export function Bag({
                         k === "pin" || k === "phone" ? "numeric" : undefined
                       }
                       name={k}
-                      defaultValue={k === "pin" ? undefined : defaultVal}
+                      value={k === "pin" ? pin : draft[k] ?? ""}
+                      onChange={(e) => {
+                        const rawVal = e.target.value;
+                        if (k === "pin")
+                          setPin(rawVal.replace(/[^0-9]/g, ""));
+                        else if (k === "phone")
+                          setDraft((d) => ({
+                            ...d,
+                            phone: rawVal.replace(/[^0-9]/g, ""),
+                          }));
+                        else setDraft((d) => ({ ...d, [k]: rawVal }));
+                      }}
                       placeholder={
                         k === "phone"
                           ? "10 digits"
@@ -301,13 +372,6 @@ export function Bag({
                             : undefined
                       }
                       maxLength={k === "phone" ? 10 : k === "pin" ? 6 : 150}
-                      {...(k === "pin"
-                        ? {
-                            value: pin,
-                            onChange: (e) =>
-                              setPin(e.target.value.replace(/[^0-9]/g, "")),
-                          }
-                        : {})}
                     />
                   </label>
                 );
@@ -326,6 +390,7 @@ export function Bag({
                       : "e.g., cut into 2 pieces of 2.5 m"
                   }
                 />
+                <small>{note.length}/200</small>
               </label>
               {!pickup && (
                 <Delivery
@@ -356,6 +421,17 @@ export function Bag({
                 {online ? (
                   <>
                     <input type="hidden" name="result" value={method} />
+                    {!eligible &&
+                      config.fulfilment?.limit > 0 &&
+                      hasVerifiedContact &&
+                      !contactMatchesVerified &&
+                      total <= config.fulfilment.limit && (
+                        <small role="status">
+                          {hi
+                            ? "कैश ऑन डिलीवरी के लिए अपना सत्यापित ईमेल या मोबाइल नंबर दर्ज करें।"
+                            : "Use your verified email or mobile number for cash on delivery."}
+                        </small>
+                      )}
                     {eligible && (
                       <label className="toggle">
                         <input

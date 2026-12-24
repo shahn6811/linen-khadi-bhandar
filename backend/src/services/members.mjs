@@ -93,7 +93,7 @@ export async function signCustomer(req, res, email, subject) {
     }
     if (!u) {
       u = { id: randomUUID(), username: "buyer-" + randomUUID().slice(0, 12), role: "customer" };
-      await db.prepare("INSERT INTO members(id,username,salt,digest,role) VALUES(?,?,?,?,?)").run(u.id, u.username, "v2:" + randomUUID(), randomBytes(64), u.role);
+      await db.prepare("INSERT INTO members(id,username,salt,digest,role) VALUES(?,?,?,?,?)").run(u.id, u.username, "nopw:" + randomUUID(), randomBytes(64), u.role);
       await db.prepare("INSERT INTO verified_emails VALUES(?,?,?)").run(u.id, email, new Date().toISOString());
     }
     if (subject) {
@@ -121,7 +121,7 @@ export async function signCustomerByPhone(req, res, phone) {
         .prepare(
           "INSERT INTO members(id,username,salt,digest,role) VALUES(?,?,?,?,?)",
         )
-        .run(u.id, u.username, "v3:" + randomUUID(), randomBytes(64), u.role);
+        .run(u.id, u.username, "nopw:" + randomUUID(), randomBytes(64), u.role);
       await db
         .prepare("INSERT INTO verified_phones VALUES(?,?,?)")
         .run(u.id, phone, new Date().toISOString());
@@ -208,7 +208,7 @@ export async function identity(req, res, data, team = false) {
         "Enter a fresh authenticator code.",
       );
     }
-    if (!u.salt.startsWith("v3:")) {
+    if (!u.salt.startsWith("v3:") && !u.salt.startsWith("nopw:")) {
       const nextSalt = "v3:" + randomUUID();
       const nextDigest = await hash(data.password, nextSalt);
       await db
@@ -231,10 +231,23 @@ export async function memberData(user, input) {
   if (action === "deleteAccount") {
     need(user.role === "customer" && input.confirm === true, "Confirm account deletion.");
     await transaction(async () => {
+      const emailRow = await db
+        .prepare("SELECT email FROM verified_emails WHERE member=?")
+        .get(uid);
+      const phoneRow = await db
+        .prepare("SELECT phone FROM verified_phones WHERE member=?")
+        .get(uid);
       const media = await db
         .prepare("SELECT photo FROM review_media WHERE member=?")
         .all(uid);
       for (const m of media) await removePhoto(m.photo);
+      for (const key of [
+        "verify:" + uid,
+        "reset:" + uid,
+        ...(emailRow?.email ? ["signin:" + emailRow.email] : []),
+        ...(phoneRow?.phone ? ["phone:" + phoneRow.phone] : []),
+      ])
+        await db.prepare("DELETE FROM otp_challenges WHERE key=?").run(key);
       for (const q of [
         "DELETE FROM sessions WHERE kind='customer' AND uid=?",
         "DELETE FROM subscriptions WHERE audience=?",
@@ -244,6 +257,7 @@ export async function memberData(user, input) {
         "DELETE FROM addresses WHERE member=?",
         "DELETE FROM watches WHERE member=?",
         "DELETE FROM notes WHERE member=?",
+        "DELETE FROM reviews WHERE member=?",
         "DELETE FROM review_media WHERE member=?",
         "DELETE FROM referrals WHERE member=?",
         "DELETE FROM google_identity WHERE member=?",
@@ -325,7 +339,7 @@ export async function memberData(user, input) {
     } else
       await db.prepare("DELETE FROM wishlist WHERE member=? AND sku=?").run(uid, id);
   } else if (action === "request") await request(uid, input);
-  else if (action === "address") {
+  else if (action === "address" || action === "editAddress") {
     const value = {};
     for (const key of [
       "name",
@@ -345,16 +359,42 @@ export async function memberData(user, input) {
       /^[6-9]\d{9}$/.test(value.phone) && /^[1-9]\d{5}$/.test(value.pin),
       "Check mobile and PIN.",
     );
-    need(
-      (await db.prepare("SELECT count(*) n FROM addresses WHERE member=?").get(uid)).n <
-        10,
-      "Remove an address first.",
-    );
-    await db.prepare("INSERT INTO addresses VALUES(?,?,?)").run(
-      randomUUID(),
-      uid,
-      JSON.stringify(value),
-    );
+    if (action === "editAddress") {
+      const existing = await db
+        .prepare("SELECT data FROM addresses WHERE member=? AND id=?")
+        .get(uid, id);
+      need(existing, "Address not found.");
+      const prev = JSON.parse(existing.data);
+      value.isDefault = !!prev.isDefault;
+      await db
+        .prepare("UPDATE addresses SET data=? WHERE member=? AND id=?")
+        .run(JSON.stringify(value), uid, id);
+    } else {
+      const count = (
+        await db.prepare("SELECT count(*) n FROM addresses WHERE member=?").get(uid)
+      ).n;
+      need(count < 10, "Remove an address first.");
+      value.isDefault = count === 0;
+      await db.prepare("INSERT INTO addresses VALUES(?,?,?)").run(
+        randomUUID(),
+        uid,
+        JSON.stringify(value),
+      );
+    }
+  } else if (action === "defaultAddress") {
+    const rows = await db
+      .prepare("SELECT id,data FROM addresses WHERE member=?")
+      .all(uid);
+    need(rows.some((r) => r.id === id), "Address not found.");
+    await transaction(async () => {
+      for (const r of rows) {
+        const d = JSON.parse(r.data);
+        d.isDefault = r.id === id;
+        await db
+          .prepare("UPDATE addresses SET data=? WHERE member=? AND id=?")
+          .run(JSON.stringify(d), uid, r.id);
+      }
+    });
   } else if (action === "removeAddress")
     await db.prepare("DELETE FROM addresses WHERE member=? AND id=?").run(uid, id);
   else if (action === "watch") {
@@ -435,11 +475,32 @@ export async function memberData(user, input) {
       phone:
         (await db.prepare("SELECT phone FROM verified_phones WHERE member=?").get(uid))
           ?.phone || "",
+      passwordless: await (async () => {
+        const row = await db
+          .prepare("SELECT salt FROM members WHERE id=?")
+          .get(uid);
+        if (row?.salt?.startsWith("nopw:")) return true;
+        if (
+          await db
+            .prepare("SELECT 1 FROM google_identity WHERE member=?")
+            .get(uid)
+        )
+          return true;
+        return !!(
+          (await db
+            .prepare("SELECT 1 FROM verified_phones WHERE member=?")
+            .get(uid)) &&
+          !(await db
+            .prepare("SELECT 1 FROM verified_emails WHERE member=?")
+            .get(uid))
+        );
+      })(),
     },
     addresses: (await db
       .prepare("SELECT * FROM addresses WHERE member=? ORDER BY rowid DESC")
       .all(uid))
-      .map((r) => ({ ...JSON.parse(r.data), id: r.id })),
+      .map((r) => ({ ...JSON.parse(r.data), id: r.id }))
+      .sort((a, b) => Number(!!b.isDefault) - Number(!!a.isDefault)),
     watches: await db
       .prepare("SELECT sku id,variant option FROM watches WHERE member=?")
       .all(uid),
@@ -477,6 +538,7 @@ export async function memberData(user, input) {
           brand,
           pickup,
           note,
+          deliveredAt,
         } = JSON.parse(r.details);
         return {
           id: r.id,
@@ -488,6 +550,7 @@ export async function memberData(user, input) {
           brand,
           pickup: !!pickup,
           note: note || "",
+          deliveredAt: deliveredAt || null,
           cases: casesByOrder.get(r.id) || [],
           status: r.status,
           date,

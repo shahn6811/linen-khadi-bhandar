@@ -18,12 +18,19 @@ import {
   saveSettings,
   saveSpotlight,
 } from "../services/settings.mjs";
-import { operations, updateOrder } from "../services/orders.mjs";
+import { operations, updateOrder, cancelPending } from "../services/orders.mjs";
+
+const clientIp = (req) =>
+  String(req.headers["x-forwarded-for"] || "")
+    .split(",")[0]
+    .trim() ||
+  req.socket?.remoteAddress ||
+  "";
 
 async function body(req, max = 16384) {
   check(
     req.method === "POST" &&
-      req.headers["content-type"] === "application/json" &&
+      /^application\/json(?:;|$)/i.test(req.headers["content-type"] || "") &&
       req.headers.origin ===
         (req.phoneOrigin || origin || "http://" + req.headers.host),
   );
@@ -52,15 +59,21 @@ export async function admin(req, res, send) {
   if (path === "login")
     return send(await authenticate(req, res, current, await body(req, 2048)));
   if (!(await signed(current))) {
+    await record("Denied admin access", path.slice(0, 40), {
+      actor: "anonymous",
+      ip: clientIp(req),
+    }).catch(() => {});
     res.statusCode = 401;
     return send({ error: "Sign in again." });
   }
   if (path.startsWith("review/") && req.method === "GET") {
+    const mediaId = path.slice(7);
+    check(/^[a-zA-Z0-9_-]{1,64}$/.test(mediaId));
     const photo = await db
       .prepare(
         "SELECT image FROM photos JOIN review_media ON photo=photos.id WHERE id=?",
       )
-      .get("/photos/" + path.slice(7));
+      .get("/photos/" + mediaId);
     check(photo);
     res.setHeader("Content-Type", "image/jpeg");
     return res.end(photo.image);
@@ -143,6 +156,8 @@ export async function admin(req, res, send) {
   else if (path === "spotlight") await saveSpotlight(data);
   else if (path === "settings") await saveSettings(data);
   else if (path === "product") await saveProduct(data, false);
+  else if (path === "operations" && data.task === "cancel-pending")
+    await cancelPending({ id: data.id, ownerOverride: true });
   else if (path === "operations") await operations(data);
   else if (path === "order") await updateOrder(data);
   else throw Error();
@@ -155,10 +170,25 @@ export async function admin(req, res, send) {
         spotlight: "Updated home slider",
         product: "Saved product",
         operations:
-          data.task === "refund" ? "Requested refund" : "Requested shipment",
+          data.task === "refund"
+            ? "Requested refund"
+            : data.task === "cancel-pending"
+              ? "Cancelled pending order"
+              : "Requested shipment",
         order: "Order marked " + data.next,
       }[path],
-      ["order", "operations", "product"].includes(path) ? data.id : null,
+      ["order", "operations", "product", "retry-mail"].includes(path)
+        ? data.id
+        : null,
+      {
+        actor: "owner",
+        ip: clientIp(req),
+        ...(path === "product"
+          ? { meta: { price: data.price, active: data.active } }
+          : path === "order"
+            ? { meta: { from: data.status, to: data.next } }
+            : {}),
+      },
     );
   return send({ ok: true });
 }

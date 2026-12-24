@@ -18,7 +18,9 @@ export function Delivery({ config, pin, grams }) {
     const ac = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const r = await fetch(key, { signal: ac.signal });
+        const r = await fetch(key, {
+          signal: AbortSignal.any([ac.signal, AbortSignal.timeout(10000)]),
+        });
         if (!r.ok) throw Error();
         const data = await r.json();
         if (!ac.signal.aborted) set({ key, ...data });
@@ -58,7 +60,11 @@ export function Delivery({ config, pin, grams }) {
                     ? "कूरियर उपलब्ध है"
                     : "Courier available"
               : !config.pins.length
-                ? "PIN format accepted. Courier availability is not checked in preview."
+                ? config.mode === "test"
+                  ? hi
+                    ? "पिन का प्रारूप सही है। परीक्षण मोड में कूरियर जाँच बंद है।"
+                    : "PIN format accepted. Live courier check is paused in test mode."
+                  : "PIN format accepted. Courier availability is not checked in preview."
                 : config.mode === "demo"
                   ? "Delivery available"
                   : "In delivery area. Courier confirmed at checkout."}

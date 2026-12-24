@@ -1102,7 +1102,80 @@ refunded|रिफ़ंड हुआ
 dispatch|डिस्पैच
 inventory|स्टॉक
 owner|मालिक
-customer|ग्राहक`
+customer|ग्राहक
+Browse collection|संग्रह देखें
+This item is no longer available.|यह उत्पाद अब उपलब्ध नहीं है।
+Check your email|अपना ईमेल देखें
+Check your phone|अपना फ़ोन देखें
+Pay at counter|दुकान पर भुगतान
+Pay at shop counter|दुकान पर भुगतान करें
+Store pickup · Free|दुकान से लें · मुफ़्त
+Fulfilment · Store pickup|वितरण · दुकान से लें
+Ready for pickup|पिकअप के लिए तैयार
+Picked up|ले लिया गया
+Pickup details|पिकअप विवरण
+Request COD order|COD ऑर्डर का अनुरोध करें
+Cancel unpaid order|अभुगतान ऑर्डर रद्द करें
+Hide password|पासवर्ड छिपाएँ
+Show password|पासवर्ड देखें
+View on Google Maps|Google Maps पर देखें
+Find on Google Maps|Google Maps पर खोजें
+Use email code|ईमेल कोड लें
+Use password|पासवर्ड से लॉगिन करें
+Continue as guest|बिना लॉगिन आगे बढ़ें
+Order note must be 200 characters or fewer.|ऑर्डर नोट 200 अक्षरों से अधिक नहीं हो सकता।
+We check delivery availability before payment.|भुगतान से पहले हम डिलीवरी उपलब्धता जाँचते हैं।
+Awaiting phone confirmation|फ़ोन सत्यापन बाकी है
+Cash on delivery · verified phone or email|डिलीवरी पर भुगतान · सत्यापित फ़ोन या ईमेल
+COD order received|COD ऑर्डर प्राप्त हुआ
+Note ·|नोट ·
+Something went wrong|कुछ गड़बड़ हो गई
+We ran into an unexpected display error. Your saved data is safe.|अप्रत्याशित प्रदर्शन त्रुटि हुई। आपका सहेजा गया डेटा सुरक्षित है।
+Reload page|पेज फिर से लोड करें
+Request timed out. Please retry in a moment.|अनुरोध का समय समाप्त हो गया। कृपया थोड़ी देर में फिर कोशिश करें।
+Phone OTP sign-in is unavailable right now.|फ़ोन OTP लॉगिन अभी उपलब्ध नहीं है।
+Phone OTP is not configured yet. Use email code instead.|फ़ोन OTP अभी सक्रिय नहीं है। ईमेल कोड का उपयोग करें।
+Disable background alerts|बैकग्राउंड सूचनाएँ बंद करें
+Enable background alerts|बैकग्राउंड सूचनाएँ चालू करें
+Check notification permissions and try again.|सूचना अनुमति जाँचें और फिर कोशिश करें।
+Remove address|पता हटाएँ
+Share|साझा करें
+WhatsApp|WhatsApp
+Choose a replacement size|नया साइज़ चुनें
+On iPhone, add this site to your Home Screen from Safari, then open the installed app. In-app updates remain available.|iPhone पर Safari से होम स्क्रीन पर जोड़ें और ऐप खोलें। ऐप के अंदर अपडेट मिलते रहेंगे।
+Previous photo|पिछली फ़ोटो
+Next photo|अगली फ़ोटो
+Product not found|उत्पाद नहीं मिला
+Your previous bag is saved|आपका पिछला बैग सहेजा गया है
+Review bag|बैग देखें
+Dismiss|हटाएँ
+COD order|COD ऑर्डर
+Test refunded|टेस्ट रिफ़ंड हुआ
+Refund under review|रिफ़ंड जाँच में
+Refund failed|रिफ़ंड विफल
+Link expired|लिंक समाप्त
+Payment failed|भुगतान विफल
+Return window (days · 0 manual)|वापसी अवधि (दिन · 0 मैन्युअल)
+Hindi missing|हिन्दी अधूरी
+Missing Hindi|हिन्दी अधूरी
+Out of stock|स्टॉक समाप्त
+Print packing slip|पैकिंग स्लिप प्रिंट करें
+Packing Slip|पैकिंग स्लिप
+Verify & cancel pending order|जाँच कर लंबित ऑर्डर रद्द करें
+Pickups ready|पिकअप के लिए तैयार
+Delete|हटाएँ
+Back-in-stock demand|स्टॉक की माँग (अलर्ट)
+Integrations status (read-only)|इंटीग्रेशन स्थिति
+Recent counter sales|हाल की काउंटर बिक्री
+One-time staff authenticator key|कर्मचारी की एक बार दिखने वाली ऑथेंटिकेटर कुंजी
+Copy key|कुंजी कॉपी करें
+I have saved this setup key safely|मैंने यह कुंजी सुरक्षित रूप से सहेज ली है
+Done|हो गया
+Pending COD / Counter|लंबित COD / काउंटर भुगतान
+Cancelled / Refunded|रद्द / रिफ़ंड
+Load older orders|पुराने ऑर्डर लोड करें
+Display order|दिखाने का क्रम
+Sort products|उत्पाद क्रमबद्ध करें`
     .split("\n")
     .map((s) => s.split("|")),
 );

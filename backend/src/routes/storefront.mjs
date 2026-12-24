@@ -122,9 +122,14 @@ export async function storefront(req, res, send) {
   if (req.url.startsWith("/api/status/")) {
     if (!allowRate(req, res, "status", 60))
       return send({ error: "Too many requests. Please wait a moment and try again." });
-    const row = await lookup(req.url.slice(12));
+    const row = await lookup(req.url.slice(12).split("?")[0]);
     check(row);
     const d = JSON.parse(row.details);
+    check(d.mode === mode);
+    const matchReq =
+      !!d.requestId && d.requestId === req.headers["x-checkout-request"];
+    const signedId = await customer(req);
+    const isOwner = !!signedId && signedId === d.member;
     return send({
       status: row.status,
       invoice: d.invoice,
@@ -132,12 +137,11 @@ export async function storefront(req, res, send) {
       pickup: !!d.pickup,
       note: d.note || "",
       mode: d.mode,
+      deliveredAt: d.deliveredAt || null,
       ...(row.status === "pending"
         ? {
             processing: !d.link,
-            ...(d.requestId && d.requestId === req.headers["x-checkout-request"]
-              ? { paymentUrl: d.url }
-              : {}),
+            ...(matchReq || isOwner ? { paymentUrl: d.url } : {}),
           }
         : {}),
       discount: d.discount || 0,
@@ -178,9 +182,18 @@ export async function storefront(req, res, send) {
     req.method === "POST" &&
     ["/api/member", "/api/coupon", "/api/orders", "/api/orders/cancel-pending"].includes(req.url)
   ) {
-    check(req.headers["content-type"] === "application/json");
-    const limitKey = req.url === "/api/coupon" ? "coupon" : req.url === "/api/orders" ? "orders" : req.url === "/api/orders/cancel-pending" ? "cancel" : null;
-    if (limitKey && !allowRate(req, res, limitKey, limitKey === "coupon" ? 30 : 20))
+    check(/^application\/json(?:;|$)/i.test(req.headers["content-type"] || ""));
+    const limitKey =
+      req.url === "/api/member"
+        ? "member"
+        : req.url === "/api/coupon"
+          ? "coupon"
+          : req.url === "/api/orders"
+            ? "orders"
+            : "cancel";
+    const maxReq =
+      limitKey === "member" ? 120 : limitKey === "coupon" ? 30 : 20;
+    if (!allowRate(req, res, limitKey, maxReq))
       return send({ error: "Too many requests. Please wait a moment and try again." });
     const maxBytes = req.url === "/api/member" ? 4050000 : 16000;
     const declared = Number(req.headers["content-length"] || 0);

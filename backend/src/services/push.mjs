@@ -4,6 +4,7 @@ import { requireValue as need } from "../validation.mjs";
 import { randomUUID } from "node:crypto";
 import { storefrontProducts } from "./catalog.mjs";
 import { nativeEnabled, validExpo, sendNative, receipts } from "./native.mjs";
+import { origin } from "../config.mjs";
 async function keys() {
   let read = await db.prepare("SELECT value FROM runtime WHERE key='vapid'").get();
   if (!read)
@@ -131,7 +132,10 @@ export async function drain(
               timeout: 8000,
               vapidDetails: {
                 ...vapidKeys,
-                subject: process.env.VAPID_SUBJECT || "https://127.0.0.1:4174",
+                subject:
+                  process.env.VAPID_SUBJECT ||
+                  origin ||
+                  "https://127.0.0.1:4174",
               },
             });
           }

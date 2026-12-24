@@ -14,6 +14,13 @@ export async function notify(tag, title, body) {
       return;
     const worker = await navigator.serviceWorker.ready;
     await worker.showNotification(title, { body, tag });
+    const stockKeys = Object.keys(localStorage).filter((k) =>
+      k.startsWith("stock-"),
+    );
+    if (stockKeys.length > 100) {
+      for (const old of stockKeys.slice(0, stockKeys.length - 100))
+        localStorage.removeItem(old);
+    }
     localStorage.setItem(tag, "1");
   } catch {}
 }

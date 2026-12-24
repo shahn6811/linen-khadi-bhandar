@@ -3,12 +3,25 @@ import { t as trDialog } from "../shared/words.js";
 const askDialog = (v) => window.confirm(trDialog(v)),
   warnDialog = (v) => window.alert(trDialog(v)),
   copyDialog = (v, ...args) => window.prompt(trDialog(v), ...args);
-import { useState } from "react";
+import { createPortal } from "react-dom";
+import { useState, useEffect } from "react";
 import { labels, date, actions, verbs } from "./model.js";
 import { money } from "../shared/money.js";
 export function Order({ o, run, busy, dirty }) {
   const [box, setBox] = useState({});
   const [tracking, setTracking] = useState("");
+  const [slip, setSlip] = useState(false);
+  useEffect(() => {
+    if (!slip) return;
+    const t = setTimeout(() => {
+      window.print();
+      setSlip(false);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [slip]);
+  const subtotal = Math.round(
+    o.lines.reduce((n, l) => n + l.price * l.units, 0) * 100,
+  ) / 100;
   return (
     <>
       <span className="badge">
@@ -21,7 +34,70 @@ export function Order({ o, run, busy, dirty }) {
       {o.pickup && <span className="badge">Store pickup · Free</span>}
       <p>{date(o.date)}</p>
       <small>{o.id}</small>
-      <Invoice o={o} />
+      <div className="pair">
+        <Invoice o={o} />
+        <button
+          type="button"
+          className="outline"
+          onClick={() => setSlip(true)}
+        >
+          Print packing slip
+        </button>
+      </div>
+      {slip &&
+        createPortal(
+          <article className="paper">
+            <h1>Packing Slip</h1>
+            <p>Order #{o.id.slice(0, 8)} · {o.id}</p>
+            <p>{date(o.date)}</p>
+            <p>
+              <strong>{o.pickup ? "STORE PICKUP" : "HOME DELIVERY"}</strong>
+              {o.cod ? (o.pickup ? " · Pay at counter" : " · COD") : " · Prepaid"}
+            </p>
+            <p>
+              <strong>{o.name}</strong> · {o.phone}
+            </p>
+            {!o.pickup && (
+              <p>
+                {o.address} {o.city} {o.state} {o.pin}
+              </p>
+            )}
+            {o.note && (
+              <p style={{ border: "1px solid #000", padding: 8 }}>
+                <strong>Customer / Cutting Note:</strong> {o.note}
+              </p>
+            )}
+            {o.gift && (
+              <p>
+                <strong>Gift Wrap:</strong> {o.message}
+              </p>
+            )}
+            <table>
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Item</th>
+                  <th>Cut / Size</th>
+                  <th>Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {o.lines.map((l, i) => (
+                  <tr key={i}>
+                    <td>{l.id}</td>
+                    <td>{l.name}</td>
+                    <td>
+                      {l.option}
+                      {l.variant === "roll" ? " m" : ""}
+                    </td>
+                    <td>{l.qty}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </article>,
+          document.body,
+        )}
       {o.trackingError && <p>Courier update pending. Check Shiprocket.</p>}
       {o.cod && <strong>{o.pickup ? "Pay at counter" : "Cash on delivery"}</strong>}
       <h3>
@@ -31,7 +107,11 @@ export function Order({ o, run, busy, dirty }) {
         {o.address} {o.city} {o.state} {o.pin ? "· " + o.pin : ""}{" "}
         {o.email ? "· " + o.email : ""}
       </p>
-      {o.note && <p>Note · {o.note}</p>}
+      {o.note && (
+        <p className="desk" style={{ borderLeft: "4px solid #803b29", padding: "8px 12px" }}>
+          <strong>Note ·</strong> {o.note}
+        </p>
+      )}
       {o.gift && <p>Gift wrap · {o.message}</p>}
       {o.lines.map((l, i) => (
         <div className="row" key={i}>
@@ -45,17 +125,38 @@ export function Order({ o, run, busy, dirty }) {
           {money(l.price * l.units)}
         </div>
       ))}
+      <p>Subtotal · {money(subtotal)}</p>
       {!!o.discount && (
         <p>
-          {o.coupon} − {money(o.discount)}
+          {o.coupon || "Discount"} − {money(o.discount)}
         </p>
       )}
+      <p>
+        {o.pickup ? "Store pickup · Free" : "Shipping · " + money(o.shipping || 0)}
+      </p>
       <h3>Total · {money(o.total)}</h3>
       {o.status === "pending" && !o.link && (
         <p role="status">
           Checking for a payment link. Keep the stock reserved until the
           provider confirms the status.
         </p>
+      )}
+      {o.status === "pending" && o.mode && o.mode !== "demo" && (
+        <button
+          type="button"
+          className="wide outline"
+          disabled={busy}
+          onClick={() => {
+            if (
+              askDialog(
+                "Verify payment with Razorpay, cancel the link if unpaid, and release reserved stock?",
+              )
+            )
+              run("operations", { task: "cancel-pending", id: o.id });
+          }}
+        >
+          Verify &amp; cancel pending order
+        </button>
       )}
       {o.tracking && <p>Tracking · {o.tracking}</p>}
       {o.status === "packed" && (

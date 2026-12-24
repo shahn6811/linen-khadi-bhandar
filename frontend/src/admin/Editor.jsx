@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Camera, ImagePlus, Minus, Plus, X } from "lucide-react";
+import { Camera, ImagePlus, Minus, Plus, X, ArrowLeft, ArrowRight } from "lucide-react";
 import { prepareImage } from "./image.js";
 import { money } from "../shared/money.js";
 export function Editor({ item, template, run, busy, quick, dirty }) {
@@ -116,17 +116,46 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
           </label>
           <div className="thumbs">
             {p.gallery?.map((url, i) => (
-              <button
-                key={i}
-                type="button"
-                aria-label={"Remove photo " + (i + 2)}
-                onClick={() =>
-                  change({ gallery: p.gallery.filter((_, j) => i !== j) })
-                }
-              >
-                <img src={url} alt="" />
-                <X />
-              </button>
+              <div key={i} className="thumbItem" style={{ display: "grid", gap: 4 }}>
+                <button
+                  type="button"
+                  aria-label={"Remove photo " + (i + 2)}
+                  onClick={() =>
+                    change({ gallery: p.gallery.filter((_, j) => i !== j) })
+                  }
+                >
+                  <img src={url} alt="" />
+                  <X />
+                </button>
+                {p.gallery.length > 1 && (
+                  <div className="pair" style={{ justifyContent: "center", gap: 4 }}>
+                    <button
+                      type="button"
+                      aria-label={`Move photo ${i + 2} left`}
+                      disabled={i === 0}
+                      onClick={() => {
+                        const next = p.gallery.slice();
+                        [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                        change({ gallery: next });
+                      }}
+                    >
+                      <ArrowLeft size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move photo ${i + 2} right`}
+                      disabled={i === p.gallery.length - 1}
+                      onClick={() => {
+                        const next = p.gallery.slice();
+                        [next[i], next[i + 1]] = [next[i + 1], next[i]];
+                        change({ gallery: next });
+                      }}
+                    >
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
             ))}
             {(p.gallery?.length || 0) < 3 && (
               <label className="upload">
@@ -264,7 +293,12 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
             type.
           </small>
           <details>
-            <summary>हिन्दी · Hindi product details</summary>
+            <summary>
+              हिन्दी · Hindi product details{" "}
+              {!p.hindi?.name?.trim() && (
+                <span className="badge warn">Hindi missing</span>
+              )}
+            </summary>
             {[
               "name",
               "color",
@@ -313,7 +347,10 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
             change({
               stock: {
                 ...p.stock,
-                [k]: Math.max(0, Number(p.stock[k] || 0) + delta),
+                [k]: Math.max(
+                  0,
+                  Number((Number(p.stock[k] || 0) + delta).toFixed(1)),
+                ),
               },
             });
           return (
@@ -364,7 +401,17 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
         <input
           type="checkbox"
           checked={p.active}
-          onChange={(e) => change({ active: e.target.checked })}
+          onChange={(e) => {
+            if (
+              item?.active &&
+              !e.target.checked &&
+              !window.confirm(
+                "Hide this product from the shop? Past orders remain intact.",
+              )
+            )
+              return;
+            change({ active: e.target.checked });
+          }}
         />{" "}
         Show in storefront
       </label>

@@ -1,4 +1,4 @@
-const cacheName = "lkb-offline-v1";
+const cacheName = "lkb-offline-v2";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches
@@ -7,7 +7,20 @@ self.addEventListener("install", (e) =>
       .then(() => self.skipWaiting()),
   ),
 );
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) =>
+  e.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k !== cacheName)
+            .map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  ),
+);
 self.addEventListener("fetch", (e) => {
   const r = e.request;
   if (

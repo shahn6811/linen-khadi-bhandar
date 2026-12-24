@@ -56,16 +56,36 @@ function App() {
   const [mode, setMode] = useState(""),
     [updated, setUpdated] = useState(null);
   const [session, setSession] = useState(null),
-    [data, setData] = useState({ products: [], orders: [] }),
-    [tab, setTab] = useState("Products"),
-    [filter, setFilter] = useState("All"),
-    [q, setQuery] = useState(""),
+    [data, setData] = useState({ products: [], orders: [], totalOrders: 0 }),
+    [orderLimit, setOrderLimit] = useState(150),
+    [tab, setTab] = useState(() => {
+      const t = new URLSearchParams(location.search).get("tab");
+      return ["Products", "Stock", "Orders"].includes(t) ? t : "Products";
+    }),
+    [filter, setFilter] = useState(
+      () => new URLSearchParams(location.search).get("filter") || "All",
+    ),
+    [sortBy, setSortBy] = useState("rank"),
+    [q, setQuery] = useState(
+      () => new URLSearchParams(location.search).get("q") || "",
+    ),
     [modal, setModal] = useState(null),
     [visibleCount, setVisibleCount] = useState(25),
+    [showPw, setShowPw] = useState(false),
+    [totpModal, setTotpModal] = useState(null),
+    [totpSaved, setTotpSaved] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
-  async function run(path, payload) {
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (tab !== "Products") p.set("tab", tab);
+    if (filter !== "All") p.set("filter", filter);
+    if (q.trim()) p.set("q", q.trim());
+    const qs = p.toString();
+    history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+  }, [tab, filter, q]);
+  async function run(path, payload, nextLimit = orderLimit) {
     setBusy(true);
     setError("");
     setNotice("");
@@ -76,21 +96,35 @@ function App() {
         if (!s.signed) return;
       } else if (path !== "data") {
         const response = await api(path, payload);
-        if (response.setup)
-          copyDialog(
-            "Copy this one-time staff authenticator setup key to a private authenticator app.",
-            response.setup,
-          );
+        if (response.setup) {
+          setTotpSaved(false);
+          setTotpModal(response.setup);
+        }
         if (path === "logout") {
           setTab("Products");
           setFilter("All");
-          setData({ products: [], orders: [] });
+          setData({ products: [], orders: [], totalOrders: 0 });
           setSession({ mfa: session?.mfa });
           setQuery("");
           return;
         }
         dirty.current = false;
-        setModal(null);
+        const stayOpen =
+          path === "manage" &&
+          modal?.business &&
+          [
+            "Counter sale",
+            "Coupons",
+            "Reviews",
+            "Staff",
+            "Requests",
+            "Customers",
+            "Purchases",
+            "Reports",
+            "System health",
+            "Store rules",
+          ].includes(modal.title);
+        if (!stayOpen) setModal(null);
         setNotice(
           path === "manage"
             ? "Changes saved"
@@ -107,7 +141,7 @@ function App() {
                       : "Order updated",
         );
       }
-      const result = await api("data");
+      const result = await api("data?limit=" + nextLimit + "&offset=0");
       setData(result);
       setProfile(result.settings);
       setMode(result.settings.mode);
@@ -118,7 +152,7 @@ function App() {
         dirty.current = false;
         setModal(null);
         setSession({ mfa: session?.mfa });
-        setData({ products: [], orders: [] });
+        setData({ products: [], orders: [], totalOrders: 0 });
       }
     } finally {
       setBusy(false);
@@ -174,42 +208,73 @@ function App() {
         "Fabric",
         "Ready-made",
         "Low stock",
+        "Out of stock",
+        "Missing Hindi",
         "Hidden",
         "Samples",
         "My products",
       ]
-    : ["All", todayFilter, "To pack", "Pickup", ...new Set(Object.values(labels))];
+    : [
+        "All",
+        todayFilter,
+        "To pack",
+        "Ready for pickup",
+        "Pickup",
+        "Delivery",
+        "COD",
+        "Prepaid",
+        ...new Set(Object.values(labels)),
+      ];
   const matches = (...values) =>
     values.join(" ").toLowerCase().includes(q.toLowerCase().trim());
   const list = shop
-    ? products.filter(
-        (p) =>
-          search(p, q) &&
-          (filter === "All" ||
-            (filter === "Visible" && p.active) ||
-            (filter === "Samples"
-              ? p.sample
-              : filter === "My products"
-                ? !p.sample
-                : filter === "Low stock"
-                  ? low(p)
-                  : filter === "Hidden"
-                    ? !p.active
-                    : filter === (p.fabric ? "Fabric" : "Ready-made"))),
-      )
+    ? products
+        .filter(
+          (p) =>
+            search(p, q) &&
+            (filter === "All" ||
+              (filter === "Visible" && p.active) ||
+              (filter === "Out of stock" && stock(p) <= 0) ||
+              (filter === "Missing Hindi" && !p.hindi?.name?.trim()) ||
+              (filter === "Samples"
+                ? p.sample
+                : filter === "My products"
+                  ? !p.sample
+                  : filter === "Low stock"
+                    ? low(p)
+                    : filter === "Hidden"
+                      ? !p.active
+                      : filter === (p.fabric ? "Fabric" : "Ready-made"))),
+        )
+        .sort((a, b) =>
+          sortBy === "price-asc"
+            ? a.price - b.price
+            : sortBy === "price-desc"
+              ? b.price - a.price
+              : sortBy === "stock"
+                ? stock(a) - stock(b)
+                : sortBy === "name"
+                  ? a.name.localeCompare(b.name)
+                  : (a.rank ?? 0) - (b.rank ?? 0),
+        )
     : orders.filter(
         (o) =>
-          matches(o.name, o.id, o.phone) &&
+          matches(o.name, o.id, o.phone, o.email) &&
           (filter === "All" ||
             (filter === todayFilter &&
               o.date &&
               indiaDay(o.date) === indiaDay(Date.now())) ||
             (filter === "To pack" &&
-              (["test-paid", "paid", "cod-review", "cod-due"].includes(
+              ["test-paid", "paid", "cod-review", "cod-due"].includes(
                 o.status,
-              ) ||
-                (o.pickup && o.status === "shipped"))) ||
+              )) ||
+            (filter === "Ready for pickup" &&
+              !!o.pickup &&
+              o.status === "shipped") ||
             (filter === "Pickup" && !!o.pickup) ||
+            (filter === "Delivery" && !o.pickup) ||
+            (filter === "COD" && !!o.cod) ||
+            (filter === "Prepaid" && !o.cod) ||
             labels[o.status] === filter),
       );
   const [atHome, setAtHome] = useState(true);
@@ -262,7 +327,7 @@ function App() {
       <div
         className="welcome"
         style={{
-          "--cover": profile?.banners[0].image
+          "--cover": profile?.banners?.[0]?.image
             ? 'url("' + profile.banners[0].image + '")'
             : "linear-gradient(120deg,#b6b59a,#2a3626)",
         }}
@@ -293,7 +358,7 @@ function App() {
               <label>
                 Password
                 <input
-                  type="password"
+                  type={showPw ? "text" : "password"}
                   autoComplete={
                     session.setup ? "new-password" : "current-password"
                   }
@@ -303,6 +368,13 @@ function App() {
                   maxLength={128}
                 />
               </label>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => setShowPw((v) => !v)}
+              >
+                {showPw ? "Hide password" : "Show password"}
+              </button>
               {session.setup && (
                 <label>
                   Confirm password
@@ -444,6 +516,13 @@ function App() {
                 "Packed",
                 Truck,
               ],
+              [
+                "Pickups ready",
+                orders.filter((o) => o.pickup && o.status === "shipped").length,
+                "Orders",
+                "Ready for pickup",
+                ShoppingBag,
+              ],
             ].map(([title, n, t, f, Icon]) => (
               <button key={title} onClick={() => go(t, f)}>
                 <span className="metric">
@@ -549,6 +628,19 @@ function App() {
                 </option>
               ))}
             </select>
+            {shop && (
+              <select
+                aria-label="Sort products"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+              >
+                <option value="rank">Display order</option>
+                <option value="name">Name</option>
+                <option value="price-asc">Price ↑</option>
+                <option value="price-desc">Price ↓</option>
+                <option value="stock">Stock ↑</option>
+              </select>
+            )}
             {(q || filter !== "All") && (
               <button
                 type="button"
@@ -660,6 +752,19 @@ function App() {
               onClick={() => setVisibleCount((n) => n + 25)}
             >
               Show more ({list.length - visibleCount} remaining)
+            </button>
+          )}
+          {!shop && (data.totalOrders || 0) > orders.length && (
+            <button
+              className="outline wide"
+              disabled={busy}
+              onClick={() => {
+                const next = orderLimit + 150;
+                setOrderLimit(next);
+                run("data", undefined, next);
+              }}
+            >
+              Load older orders ({(data.totalOrders || 0) - orders.length} more)
             </button>
           )}
           {(filter !== "All" || q) && (
@@ -825,6 +930,63 @@ function App() {
               </Suspense>
             )}
             {alert}
+            {notice && modal.business && (
+              <p role="status" className="notice">
+                <Check />
+                {notice}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {totpModal && (
+        <div className="overlay">
+          <div className="panel" role="dialog" aria-modal="true" aria-label="Staff authenticator setup key">
+            <div className="title">
+              <h2>One-time staff authenticator key</h2>
+            </div>
+            <p>
+              Copy this key into the staff member’s authenticator app now. It is never shown again.
+            </p>
+            <code
+              style={{
+                display: "block",
+                padding: 12,
+                background: "#f4efe8",
+                borderRadius: 6,
+                userSelect: "all",
+                overflowWrap: "anywhere",
+                fontSize: "1.05rem",
+              }}
+            >
+              {totpModal}
+            </code>
+            <button
+              type="button"
+              className="outline wide"
+              onClick={() => navigator.clipboard?.writeText(totpModal).catch(() => {})}
+            >
+              Copy key
+            </button>
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={totpSaved}
+                onChange={(e) => setTotpSaved(e.target.checked)}
+              />
+              I have saved this setup key safely
+            </label>
+            <button
+              type="button"
+              className="primary wide"
+              disabled={!totpSaved}
+              onClick={() => {
+                setTotpModal(null);
+                setTotpSaved(false);
+              }}
+            >
+              Done
+            </button>
           </div>
         </div>
       )}

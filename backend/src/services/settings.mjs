@@ -145,6 +145,12 @@ export async function saveSettings(input) {
       contact: pickText(input, "contact", 180, mode !== "live"),
       policies: pickText(input, "policies", 6000, mode !== "live"),
       announcement: pickText(input, "announcement", 100, true),
+      hindiAnnouncement: pickText(
+        { h: input.hindiAnnouncement ?? current.hindiAnnouncement ?? "" },
+        "h",
+        100,
+        true,
+      ),
       story: pickText(input, "story", 2000),
       delivery: {
         ...(await stored()).delivery,

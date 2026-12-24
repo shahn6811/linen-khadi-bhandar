@@ -3,6 +3,7 @@ import { requireValue as need } from "../validation.mjs";
 import { randomUUID } from "node:crypto";
 import { saveProduct, products } from "./catalog.mjs";
 import { mode } from "../config.mjs";
+import { readKey } from "./totp.mjs";
 const now = () => new Date().toISOString();
 const read = async (id) => await db.prepare("SELECT * FROM orders WHERE id=?").get(id);
 export async function policy() {
@@ -11,6 +12,7 @@ export async function policy() {
     limit: 0,
     pins: [],
     days: 0,
+    returnDays: 0,
     tax: 0,
     gstin: "",
     seller: "",
@@ -21,11 +23,12 @@ export async function policy() {
   };
 }
 export async function publicPolicy() {
-  const { limit, pins, days } = await policy();
+  const { limit, pins, days, returnDays } = await policy();
   return {
     limit: mode === "demo" || process.env.ENABLE_COD === "yes" ? limit : 0,
     pins,
     days,
+    returnDays,
   };
 }
 export async function request(uid, input) {
@@ -43,17 +46,28 @@ export async function request(uid, input) {
         : ["return", "exchange"].includes(kind) && row.status === "delivered"),
     "Request unavailable.",
   );
-  const l = d.lines[line];
-  if (kind === "exchange")
+  if (kind === "return" || kind === "exchange") {
+    const { returnDays } = await policy();
+    if (returnDays > 0) {
+      const since = Date.parse(d.deliveredAt || d.date);
+      need(
+        Number.isFinite(since) && Date.now() - since <= returnDays * 86400000,
+        `Return or exchange window (${returnDays} days) has closed.`,
+      );
+    }
+  }
+  if (kind === "exchange") {
+    need(integer(line, d.lines.length - 1), "Choose another size.");
+    const l = d.lines[line];
     need(
-      integer(line, d.lines.length - 1) &&
-        l.variant !== "roll" &&
+      l.variant !== "roll" &&
         size !== l.option &&
         (await products()).some(
           (p) => p.id === l.id && p.active && p.options.includes(size),
         ),
       "Choose another size.",
     );
+  }
   need(
     !(await db
       .prepare(
@@ -90,19 +104,123 @@ export async function operations() {
     ...c,
     jobs: jobsByCase.get(c.id) || [],
   }));
-  const health = {
-    backupError: !!(await db.prepare("SELECT 1 FROM runtime WHERE key='backupError'").get()),
-    pushFailed: (await db.prepare("SELECT count(*) n FROM push_jobs WHERE attempts>=5").get()).n,
-    emailFailed: (await db.prepare("SELECT count(*) n FROM emails WHERE sent=0 AND attempts>=10").get()).n,
-    refundStuck: (await db.prepare("SELECT count(*) n FROM orders WHERE status IN ('refund-review','refund-failed')").get()).n,
-    shipmentReview: (await db.prepare("SELECT count(*) n FROM orders WHERE status='packed' AND json_extract(details,'$.shipment.review')=1").get()).n,
-    stalePending: (await db.prepare("SELECT count(*) n FROM orders WHERE status='pending' AND unixepoch(json_extract(details,'$.date'))<unixepoch()-3600").get()).n,
-    ownerDevices: (await db.prepare("SELECT count(*) n FROM subscriptions WHERE audience='owner'").get()).n,
-    nativePush: process.env.LKB_NATIVE_PUSH === "yes",
+  const [
+    backupErrRow,
+    pushFailRow,
+    emailFailRow,
+    refundStuckRow,
+    shipmentRevRow,
+    stalePendRow,
+    ownerDevRow,
+  ] = await Promise.all([
+    db.prepare("SELECT 1 FROM runtime WHERE key='backupError'").get(),
+    db.prepare("SELECT count(*) n FROM push_jobs WHERE attempts>=5").get(),
+    db
+      .prepare("SELECT count(*) n FROM emails WHERE sent=0 AND attempts>=10")
+      .get(),
+    db
+      .prepare(
+        "SELECT count(*) n FROM orders WHERE status IN ('refund-review','refund-failed')",
+      )
+      .get(),
+    db
+      .prepare(
+        "SELECT count(*) n FROM orders WHERE status='packed' AND json_extract(details,'$.shipment.review')=1",
+      )
+      .get(),
+    db
+      .prepare(
+        "SELECT count(*) n FROM orders WHERE status='pending' AND unixepoch(json_extract(details,'$.date'))<unixepoch()-3600",
+      )
+      .get(),
+    db
+      .prepare("SELECT count(*) n FROM subscriptions WHERE audience='owner'")
+      .get(),
+  ]);
+  const e = process.env;
+  const integrations = {
+    razorpay:
+      mode === "live" && /^rzp_live_/.test(e.RAZORPAY_KEY_ID || "") && e.RAZORPAY_KEY_SECRET
+        ? "live"
+        : mode === "test" && e.RAZORPAY_KEY_ID && e.RAZORPAY_KEY_SECRET
+          ? "test"
+          : mode === "demo"
+            ? "demo"
+            : "off",
+    razorpayWebhook: !!e.RAZORPAY_WEBHOOK_SECRET?.trim(),
+    shiprocket: !!(e.SHIPROCKET_EMAIL && e.SHIPROCKET_PASSWORD && e.SHIPROCKET_PICKUP),
+    resend: !!(e.RESEND_API_KEY && e.MAIL_FROM),
+    googleOAuth: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.PUBLIC_ORIGIN),
+    whatsappAlerts:
+      e.ENABLE_WHATSAPP === "yes" &&
+      !!(e.WA_TEMPLATE && e.WA_TOKEN && e.WA_PHONE_ID && e.WA_VERSION),
+    phoneOtp:
+      e.MSG91_AUTH_KEY && e.MSG91_OTP_TEMPLATE_ID
+        ? "msg91"
+        : e.WA_OTP_TEMPLATE && e.WA_TOKEN && e.WA_PHONE_ID
+          ? "whatsapp"
+          : mode === "demo"
+            ? "demo"
+            : "off",
+    cod: mode === "demo" || e.ENABLE_COD === "yes",
+    cartEmail: mode === "demo" || e.ENABLE_CART_EMAIL === "yes",
+    merchantFeed: mode === "live" && e.ENABLE_MERCHANT === "yes",
+    ownerMfa: !!readKey(e.ADMIN_TOTP_FILE),
+    vapidSubject: !!e.VAPID_SUBJECT?.trim(),
   };
+  const health = {
+    backupError: !!backupErrRow,
+    pushFailed: pushFailRow.n,
+    emailFailed: emailFailRow.n,
+    refundStuck: refundStuckRow.n,
+    shipmentReview: shipmentRevRow.n,
+    stalePending: stalePendRow.n,
+    ownerDevices: ownerDevRow.n,
+    nativePush: process.env.LKB_NATIVE_PUSH === "yes",
+    integrations,
+  };
+  const [rawCustomers, demand, pointRows, refRows] = await Promise.all([
+    db
+      .prepare(
+        "SELECT m.id,m.username,v.email,vp.phone,pr.name,n.note FROM members m LEFT JOIN verified_emails v ON v.member=m.id LEFT JOIN verified_phones vp ON vp.member=m.id LEFT JOIN profiles pr ON pr.member=m.id LEFT JOIN notes n ON n.member=m.id WHERE m.role='customer' ORDER BY m.username",
+      )
+      .all(),
+    db
+      .prepare(
+        "SELECT sku,variant,count(*) AS count FROM watches GROUP BY sku,variant ORDER BY count DESC LIMIT 100",
+      )
+      .all(),
+    db
+      .prepare(
+        "SELECT status,details FROM orders WHERE status IN ('pending','paid','cod-review','test-paid','cod-due','packed','shipped','delivered','refunding','refund-review','refund-failed')",
+      )
+      .all(),
+    db
+      .prepare(
+        "SELECT r.referrer AS member, COUNT(DISTINCT r.member) n FROM referrals r JOIN orders o ON json_extract(o.details,'$.member')=r.member WHERE o.status='delivered' GROUP BY r.referrer",
+      )
+      .all(),
+  ]);
+  const ptMap = new Map();
+  for (const row of pointRows) {
+    const d = JSON.parse(row.details);
+    if (!d.member) continue;
+    let cur = ptMap.get(d.member) || 0;
+    cur -= d.points || 0;
+    if (row.status === "delivered")
+      cur += Math.floor(Math.max(0, d.total - d.shipping) / 100);
+    ptMap.set(d.member, cur);
+  }
+  for (const r of refRows)
+    ptMap.set(r.member, (ptMap.get(r.member) || 0) + r.n * 25);
+  const customers = rawCustomers.map((c) => ({
+    ...c,
+    points: Math.max(0, ptMap.get(c.id) || 0),
+  }));
   return {
     policy: await policy(),
     health,
+    demand,
     abandoned: (await db.prepare("SELECT count(*) n FROM carts WHERE touched BETWEEN unixepoch()-2592000 AND unixepoch()-1800").get()).n,
     waReview: await db.prepare("SELECT oid,state FROM messages WHERE delivery='review' ORDER BY rowid DESC LIMIT 50").all(),
     waPending: (await db.prepare("SELECT count(*) n FROM messages WHERE delivery IN ('queued','review')").get()).n,
@@ -116,7 +234,7 @@ export async function operations() {
     cases: caseRows,
     movements: await db.prepare("SELECT * FROM movements ORDER BY rowid DESC LIMIT 300").all(),
     purchases: await db.prepare("SELECT * FROM purchases ORDER BY rowid DESC LIMIT 200").all(),
-    customers: await db.prepare("SELECT m.id,m.username,v.email,n.note FROM members m LEFT JOIN verified_emails v ON v.member=m.id LEFT JOIN notes n ON n.member=m.id WHERE m.role='customer' ORDER BY username").all(),
+    customers,
     jobs: await db.prepare("SELECT count(*) queued,coalesce(sum(attempts>0),0) retrying FROM push_jobs").get(),
     backup: (await db.prepare("SELECT value FROM runtime WHERE key='lastBackup'").get())?.value,
   };
@@ -125,11 +243,12 @@ export async function change(x) {
   const { action, id, note = "", next } = x;
   return transaction(async () => {
     if (action === "policy") {
-      const { threshold, limit, pins, days, tax, gstin, seller } = x;
+      const { threshold, limit, pins, days, returnDays = 0, tax, gstin, seller } = x;
       need(
         integer(threshold, 10000) &&
           integer(limit, 1000000) &&
           integer(days, 90) &&
+          integer(returnDays, 90) &&
           Array.isArray(pins) &&
           pins.length <= 500 &&
           pins.every((v) => /^[1-9][0-9]{5}$/.test(v)) &&
@@ -144,7 +263,7 @@ export async function change(x) {
         "Check store rules.",
       );
       await db.prepare("INSERT OR REPLACE INTO runtime VALUES('policy',?)").run(
-        JSON.stringify({ threshold, limit, pins, days, tax, gstin, seller }),
+        JSON.stringify({ threshold, limit, pins, days, returnDays, tax, gstin, seller }),
       );
       await db.exec("UPDATE changes SET revision=revision+1");
       return;

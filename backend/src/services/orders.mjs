@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mode, online } from "../config.mjs";
 import { db, transaction } from "../db.mjs";
 import { check, requireValue } from "../validation.mjs";
-import { gateway, findLink } from "../integrations/payments.mjs";
+import { gateway, findLink, cancelLink } from "../integrations/payments.mjs";
 import {
   fullRefund,
   notify,
@@ -242,14 +242,20 @@ async function release(id, status) {
     await db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
   });
 }
-export async function cancelPending({ id, requestId, member = null }) {
+export async function cancelPending({
+  id,
+  requestId,
+  member = null,
+  ownerOverride = false,
+}) {
   check(typeof id === "string" && id.trim(), "Order unavailable.");
   const row = await lookup(id.trim());
   check(row, "Order unavailable.");
   const d = JSON.parse(row.details);
   check(d.mode === mode, "Order unavailable.");
   check(
-    (requestId && d.requestId && d.requestId === requestId) ||
+    ownerOverride ||
+      (requestId && d.requestId && d.requestId === requestId) ||
       (member && d.member === member),
     "Sign in or use the same device to cancel this pending order.",
   );
@@ -257,7 +263,7 @@ export async function cancelPending({ id, requestId, member = null }) {
   if (online && !d.cod) {
     let linkId = d.link;
     if (!linkId) {
-      const recovered = await findLink(row.id, d.total).catch(() => null);
+      const recovered = await findLink(row.id, d.total);
       if (recovered?.id) {
         linkId = recovered.id;
         d.link = recovered.id;
@@ -265,6 +271,11 @@ export async function cancelPending({ id, requestId, member = null }) {
         await db
           .prepare("UPDATE orders SET details=? WHERE id=? AND status='pending'")
           .run(JSON.stringify(d), row.id);
+      } else if (Date.now() - Date.parse(d.date) < 60000) {
+        check(
+          false,
+          "Payment link is still being confirmed. Wait a minute and try again.",
+        );
       }
     }
     if (linkId) {
@@ -274,6 +285,22 @@ export async function cancelPending({ id, requestId, member = null }) {
           .prepare("UPDATE orders SET status='paid' WHERE id=? AND status='pending'")
           .run(row.id);
         check(false, "Payment already received. Refresh your order status.");
+      }
+      if (state === "partially_paid") {
+        check(false, "Payment is partially received. Contact the shop.");
+      }
+      if (state === "created") {
+        const cancelled = await cancelLink(row.id, d.total, linkId);
+        if (cancelled === "paid") {
+          await db
+            .prepare("UPDATE orders SET status='paid' WHERE id=? AND status='pending'")
+            .run(row.id);
+          check(false, "Payment already received. Refresh your order status.");
+        }
+        check(
+          ["cancelled", "expired"].includes(cancelled),
+          "Could not cancel payment link yet. Please retry in a moment.",
+        );
       }
     }
   }
@@ -564,6 +591,11 @@ export async function updateOrder({ id, status, next, tracking }) {
     row && row.status === status && transitions[status]?.includes(next),
     "Order changed. Refresh the list.",
   );
+  const parsedDetails = JSON.parse(row.details);
+  requireValue(
+    !parsedDetails.mode || parsedDetails.mode === mode,
+    "Wrong shop mode.",
+  );
   requireValue(
     !(await db
       .prepare(
@@ -606,6 +638,7 @@ export async function updateOrder({ id, status, next, tracking }) {
       if (details.shipment) details.shipment.review = false;
     }
   }
+  if (next === "delivered") details.deliveredAt = new Date().toISOString();
   await db.prepare("UPDATE orders SET status=?,details=? WHERE id=?").run(
     next,
     JSON.stringify(details),
@@ -663,7 +696,10 @@ export async function dispatch() {
           )
         )
           status = "shipped";
-        if (/^delivered$/i.test(state) && !d.cod) status = "delivered";
+        if (/^delivered$/i.test(state) && !d.cod) {
+          status = "delivered";
+          d.deliveredAt = new Date().toISOString();
+        }
       } catch {
         d.trackingError = true;
       }

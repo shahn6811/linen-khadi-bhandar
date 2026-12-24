@@ -224,12 +224,23 @@ export async function recovery(uid, input) {
       !(await allow(purpose + ":" + email, 6, 30000));
     if (verify) {
       need(!limited, "Wait 30 seconds before requesting another code.");
-      validPassword(password);
-      need(
-        timingSafeEqual(user.digest, await hash(password, user.salt)) &&
-          (await findById(uid))?.salt === user.salt,
-        "Check username and password.",
-      );
+      const isPasswordless =
+        user?.salt?.startsWith("nopw:") ||
+        !!(await db
+          .prepare("SELECT 1 FROM google_identity WHERE member=?")
+          .get(uid)) ||
+        (!!(await db
+          .prepare("SELECT 1 FROM verified_phones WHERE member=?")
+          .get(uid)) &&
+          !(await verifiedEmail(uid)));
+      if (!isPasswordless) {
+        validPassword(password);
+        need(
+          timingSafeEqual(user.digest, await hash(password, user.salt)) &&
+            (await findById(uid))?.salt === user.salt,
+          "Check username and password.",
+        );
+      }
       need(
         !(await db
           .prepare("SELECT 1 FROM verified_emails WHERE email=? AND member<>?")

@@ -400,9 +400,57 @@ html[lang="hi"] .feature h1 .long {
 }
 button:focus-visible,
 a:focus-visible,
-summary:focus-visible {
-  outline: 3px solid #be8034;
-  outline-offset: 3px;
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #803b29;
+  outline-offset: 2px;
+}
+html[lang="hi"] body {
+  line-height: 1.6;
+}
+html[lang="hi"] button,
+html[lang="hi"] .bar button,
+html[lang="hi"] .editHead h2,
+html[lang="hi"] .campaign-copy h1,
+html[lang="hi"] .edition h1 {
+  line-height: 1.38;
+}
+.compareScroll {
+  overflow-x: auto;
+  margin-top: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+.compareTable {
+  width: 100%;
+  min-width: 320px;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+.compareTable th,
+.compareTable td {
+  padding: 10px 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #e4dbcf;
+}
+.compareTable tbody th {
+  font-weight: 600;
+  color: #5c4b40;
+  white-space: nowrap;
+}
+.dangerBox {
+  border-color: #c9685b !important;
+  background: #fdf6f5;
+}
+.dangerBox summary {
+  color: #8c271e;
+  font-weight: 600;
+}
+.shopContact span svg {
+  vertical-align: -2px;
+  margin-right: 4px;
 }
 @media print {
   body:has(.paper) > :not(.paper) {

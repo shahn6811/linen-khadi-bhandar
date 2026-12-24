@@ -29,6 +29,9 @@ import {
   Scissors,
   Ruler,
   MapPin,
+  Clock,
+  Store,
+  ShieldCheck,
 } from "lucide-react";
 import { money } from "../shared/money.js";
 import { Brand } from "../shared/Brand.jsx";
@@ -42,6 +45,13 @@ const Bag = lazy(() => import("./Bag.jsx").then((m) => ({ default: m.Bag })));
 import { units, options } from "./variants.js";
 import { Account, useAccount, carryBag } from "./Account.jsx";
 const groups = ["All pieces", "Fabrics", "Ready-made"];
+function mapHref(c) {
+  return (
+    c.mapUrl ||
+    "https://www.google.com/maps/search/?api=1&query=" +
+      encodeURIComponent(c.brand + ", " + c.location)
+  );
+}
 function ShopContact({ config: c }) {
   const phone =
       c.phone ||
@@ -56,23 +66,28 @@ function ShopContact({ config: c }) {
         <a
           target="_blank"
           rel="noopener noreferrer"
-          href={"https://wa.me/" + String(c.whatsapp).replace(/\D/g, "")}
+          href={
+            "https://wa.me/" +
+            String(c.whatsapp).replace(/\D/g, "") +
+            "?text=" +
+            encodeURIComponent(
+              hi
+                ? "नमस्ते, मुझे " + c.brand + " के बारे में जानकारी चाहिए।"
+                : "Hello, I have a question about " + c.brand + ".",
+            )
+          }
         >
           WhatsApp
         </a>
       )}
       {email && <a href={"mailto:" + email}>{email}</a>}
-      {c.hours && <span>{c.hours}</span>}
+      {c.hours && (
+        <span>
+          <Clock size={14} /> {c.hours}
+        </span>
+      )}
       {c.features?.showMap && (c.mapUrl || c.location) && (
-        <a
-          target="_blank"
-          rel="noopener noreferrer"
-          href={
-            c.mapUrl ||
-            "https://www.google.com/maps/search/?api=1&query=" +
-              encodeURIComponent(c.brand + ", " + c.location)
-          }
-        >
+        <a target="_blank" rel="noopener noreferrer" href={mapHref(c)}>
           <MapPin size={16} />
           {c.mapUrl
             ? hi
@@ -109,6 +124,7 @@ function App() {
           ...raw,
           story: raw.hindiStory || raw.story,
           policies: raw.hindiPolicies || raw.policies,
+          announcement: raw.hindiAnnouncement || raw.announcement,
         }
       : raw;
   const products = useMemo(() => inventory.map(localise), [inventory]);
@@ -159,7 +175,29 @@ function App() {
     [pickup, setPickup] = useState(false),
     [note, setNote] = useState(""),
     [debouncedQuery, setDebouncedQuery] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [hideNotice, setHideNotice] = useState(() => {
+      try {
+        return sessionStorage.getItem("lkbHideNotice") === "1";
+      } catch {
+        return false;
+      }
+    });
+  const pendingReturn = useRef(null);
+  const trackFailed = useRef(false);
+  useEffect(() => {
+    if (uid && pendingReturn.current && panel === "My account") {
+      const target = pendingReturn.current;
+      pendingReturn.current = null;
+      if (target.panel === "Checkout" && target.direct) {
+        buy(target.direct);
+        show("Checkout");
+      } else if (target.panel === "Details" && target.id) {
+        const found = product(target.id);
+        if (found) openProduct(found);
+      }
+    }
+  }, [uid]);
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 150);
     return () => clearTimeout(t);
@@ -335,11 +373,9 @@ function App() {
     setGroup(g);
     window.scrollTo(0, 0);
     setKind(k);
-    history.pushState(
-      null,
-      "",
-      "?collection=" + g + "&kind=" + encodeURIComponent(k),
-    );
+    const params = new URLSearchParams({ collection: String(g) });
+    if (k) params.set("kind", k);
+    history.pushState(null, "", "?" + params.toString());
   }
   function detail(p) {
     history.pushState(
@@ -377,6 +413,7 @@ function App() {
       const reqId = r.headers.get("x-request-id");
       const ref = reqId ? ` (ref: ${reqId.slice(0, 8)})` : "";
       if (!r.ok) {
+        trackFailed.current = true;
         const errBody = await r.json().catch(() => ({}));
         throw Error(
           errBody.error ||
@@ -385,6 +422,7 @@ function App() {
               : `Order unavailable (HTTP ${r.status})${ref}.`),
         );
       }
+      trackFailed.current = false;
       const data = await r.json();
       setReceipt({ ...data, id });
       show("Order status");
@@ -416,14 +454,10 @@ function App() {
           : 0,
       );
       setKind(params.get("kind") || "");
-      setTimeout(
-        () => document.querySelector("#collection")?.scrollIntoView(),
-        300,
-      );
     }
     if (params.has("auth")) {
       if (params.get("auth") === "success" && uid) {
-        carryBag(uid);
+        carryBag(uid, products);
         history.replaceState(null, "", "/shop/");
         localStorage.lkbIdentity = crypto.randomUUID();
       }
@@ -432,6 +466,8 @@ function App() {
     const info = params.get("info");
     if (info === "policies") setPanel("Delivery & returns");
     if (info === "contact") setPanel("Contact us");
+    if (info === "story") setPanel("Our story");
+    if (info === "guide") setPanel("Buying guide");
     const id = new URLSearchParams(location.search).get("order");
     if (id && /^[a-f0-9-]{36}$/.test(id)) track(id);
   }, [identityReady]);
@@ -531,7 +567,9 @@ function App() {
       } else {
         sessionStorage.removeItem("attempt");
         setLastOrder({ id: data.id });
-        setReceipt(data);
+        setReceipt({ ...data, pickup: !!pickup, note: note.trim() });
+        setPickup(false);
+        setNote("");
         if (!direct) setBag([]);
         show("Order confirmed");
       }
@@ -548,14 +586,20 @@ function App() {
   }
   useEffect(() => {
     if (panel !== "Order status" || receipt?.status !== "pending") return;
-    const timer = setInterval(() => track(receipt.id), 15000);
+    const timer = setInterval(() => {
+      if (!document.hidden && !trackFailed.current) track(receipt.id);
+    }, 15000);
     return () => clearInterval(timer);
   }, [panel, receipt?.id, receipt?.status, last.requestId]);
   const p = product(item);
   useEffect(() => {
     if (!config) return;
     document.title =
-      (panel === "Details" && p ? p.name + " | " : "") + config.brand;
+      panel === "Details"
+        ? (p ? p.name : hi ? "उत्पाद नहीं मिला" : "Product not found") +
+          " | " +
+          config.brand
+        : config.brand;
     document.querySelector('meta[name="description"]').content = (
       p && panel === "Details" ? p.description || p.name : config.story
     ).slice(0, 160);
@@ -632,7 +676,9 @@ function App() {
         <div className="strip">
           {online
             ? config.mode === "live"
-              ? config.announcement || "Prepaid orders · " + config.contact
+              ? config.announcement ||
+                config.contact ||
+                config.location
               : "Razorpay test checkout · No real purchases"
             : "Private preview   ·   No real payments"}{" "}
           {last.id && (
@@ -641,8 +687,22 @@ function App() {
         </div>
         <Tools />
       </div>
-      {config.mode !== "live" && config.announcement && (
-        <div className="notice-line">{config.announcement}</div>
+      {config.mode !== "live" && config.announcement && !hideNotice && (
+        <div className="notice-line" style={{ display: "flex", justifyContent: "center", gap: 8 }}>
+          <span>{config.announcement}</span>
+          <button
+            type="button"
+            aria-label={hi ? "सूचना बंद करें" : "Dismiss announcement"}
+            onClick={() => {
+              try {
+                sessionStorage.setItem("lkbHideNotice", "1");
+              } catch {}
+              setHideNotice(true);
+            }}
+          >
+            ×
+          </button>
+        </div>
       )}
       {config.paused && (
         <div className="notice-line">
@@ -662,6 +722,18 @@ function App() {
           <button
             onClick={() => {
               if (!bag.length) setBag(account.savedCart);
+              else {
+                const merged = [...bag];
+                for (const l of account.savedCart) {
+                  const pr = product(l.id);
+                  if (!pr || !pr.options.includes(l.option)) continue;
+                  const old = merged.find(
+                    (x) => x.id === l.id && x.option === l.option,
+                  );
+                  if (!old) merged.push(l);
+                }
+                setBag(merged);
+              }
               show("Your bag");
             }}
           >
@@ -894,7 +966,10 @@ function App() {
                   <img
                     loading={i < 4 ? "eager" : "lazy"}
                     src={p.image}
-                    alt={p.name}
+                    alt={productTitle(p)}
+                    onError={(e) => {
+                      e.currentTarget.style.visibility = "hidden";
+                    }}
                   />
                   {p.gallery?.length > 0 && (
                     <img
@@ -991,9 +1066,25 @@ function App() {
           Choosing your size
         </button>
         <button onClick={() => show("Delivery & returns")}>
-          <Truck />
-          Delivery & returns
+          <Store />
+          {hi ? "दुकान से लें · मुफ़्त" : "Store pickup · Free"}
         </button>
+        <button onClick={() => show("Delivery & returns")}>
+          <Truck />
+          {config.fulfilment?.returnDays > 0
+            ? hi
+              ? `${config.fulfilment.returnDays} दिन की वापसी`
+              : `${config.fulfilment.returnDays}-day returns`
+            : "Delivery & returns"}
+        </button>
+        {config.fulfilment?.limit > 0 && (
+          <button onClick={() => show("Delivery & returns")}>
+            <ShieldCheck />
+            {hi
+              ? `COD · ${money(config.fulfilment.limit)} तक`
+              : `COD up to ${money(config.fulfilment.limit)}`}
+          </button>
+        )}
       </div>
       {recent.some(product) && (
         <section className="recent">
@@ -1002,12 +1093,20 @@ function App() {
             {recent
               .map(product)
               .filter(Boolean)
-              .map((it) => (
-                <button key={it.id} onClick={() => detail(it)}>
-                  <img loading="lazy" src={it.image} alt="" />
-                  {productTitle(it)}
-                </button>
-              ))}
+              .map((it) => {
+                const inStk = options(it).some((o) => available(it, o));
+                return (
+                  <button key={it.id} onClick={() => detail(it)}>
+                    <img loading="lazy" src={it.image} alt={productTitle(it)} />
+                    <span>{productTitle(it)}</span>
+                    <small>
+                      {money(it.price)}
+                      {it.fabric ? " / m" : ""}
+                      {!inStk ? (hi ? " · उपलब्ध नहीं" : " · Unavailable") : ""}
+                    </small>
+                  </button>
+                );
+              })}
           </div>
         </section>
       )}
@@ -1029,10 +1128,28 @@ function App() {
         </div>
         <div>
           <strong>Customer care</strong>
-          <a className="care-link" href="/shop/?info=contact">
+          <a
+            className="care-link"
+            href="/shop/?info=contact"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                e.preventDefault();
+                show("Contact us");
+              }
+            }}
+          >
             Contact us
           </a>
-          <a className="care-link" href="/shop/?info=policies">
+          <a
+            className="care-link"
+            href="/shop/?info=policies"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                e.preventDefault();
+                show("Delivery & returns");
+              }
+            }}
+          >
             Policies &amp; privacy
           </a>
           {["Buying guide", "Delivery & returns", "Track order"].map((t) => (
@@ -1215,20 +1332,48 @@ function App() {
               (panel === "Saved"
                 ? products.filter((p) => likes.includes(p.id))
                 : matches
-              ).map((p) => (
-                <div className="line" key={p.id}>
-                  <img src={p.image} alt="" loading="lazy" />
-                  <button onClick={() => detail(p)}>
-                    {p.name} · {money(p.price)}
-                    {p.fabric ? " / m" : ""}
-                  </button>
-                  {heart(p)}
-                </div>
-              ))}
+              ).map((p) => {
+                const firstOpt = options(p).find((o) => available(p, o));
+                return (
+                  <div className="line" key={p.id}>
+                    <img src={p.image} alt="" loading="lazy" />
+                    <button onClick={() => detail(p)}>
+                      {productTitle(p)} · {money(p.price)}
+                      {p.fabric ? " / m" : ""}
+                    </button>
+                    {panel === "Saved" && firstOpt && !config.paused && !offline && (
+                      <button
+                        className="outline"
+                        aria-label={`Add ${productTitle(p)} to bag`}
+                        onClick={() => {
+                          adjust(p.id, firstOpt, 1);
+                          show("Your bag");
+                        }}
+                      >
+                        <Plus size={15} />
+                      </button>
+                    )}
+                    {heart(p)}
+                  </div>
+                );
+              })}
             {panel === "Saved" && !visibleLikes.length && (
               <p>Tap a heart to save a piece.</p>
             )}
-            {panel === "Search" && !matches.length && <p>No matches found.</p>}
+            {panel === "Search" && !matches.length && (
+              <div>
+                <p>No matches found.</p>
+                <button
+                  className="outline"
+                  onClick={() => {
+                    clearFilters();
+                    show("");
+                  }}
+                >
+                  {hi ? "सभी उत्पाद देखें" : "Show all pieces"}
+                </button>
+              </div>
+            )}
 
             {panel === "Filters" && (
               <>
@@ -1358,9 +1503,15 @@ function App() {
                     heart,
                     pin,
                     setPin,
+                    onAuthRedirect: () => {
+                      pendingReturn.current = { panel: "Details", id: p.id };
+                    },
                     quick: () => {
                       if (!config.features?.guestCheckout && !uid) {
-                        adjust(p.id, opt, 1);
+                        pendingReturn.current = {
+                          panel: "Checkout",
+                          direct: { id: p.id, option: opt, qty: 1 },
+                        };
                         show("My account");
                         return;
                       }
@@ -1401,25 +1552,48 @@ function App() {
                         ? "Remove from comparison"
                         : "Compare"}
                     </button>
+                    {compare.filter(product).length >= 3 &&
+                      !compare.includes(p.id) && (
+                        <small role="status">
+                          {hi
+                            ? "तुलना सीमा पूरी (3/3)। नया उत्पाद जोड़ने के लिए एक हटाएँ।"
+                            : "Compare limit reached (3/3). Remove an item to add another."}
+                        </small>
+                      )}
                     <CompareTray {...{ compare, product, choose, detail }} />
                   </section>
                 )}
-                <section className="related recommendations">
-                  <h3>Similar products</h3>
-                  {products
+                {(() => {
+                  const similar = products
                     .filter((x) => x.id !== p.id && x.fabric === p.fabric)
                     .sort(
                       (a, b) =>
+                        Number(options(b).some((o) => available(b, o))) -
+                          Number(options(a).some((o) => available(a, o))) ||
                         Number(b.kind === p.kind) - Number(a.kind === p.kind),
                     )
-                    .slice(0, 4)
-                    .map((x) => (
-                      <button key={x.id} onClick={() => detail(x)}>
-                        <img alt="" loading="lazy" src={x.image} />
-                        {productTitle(x)} · {money(x.price)}
-                      </button>
-                    ))}
-                </section>
+                    .slice(0, 4);
+                  if (!similar.length) return null;
+                  return (
+                    <section className="related recommendations">
+                      <h3>Similar products</h3>
+                      {similar.map((x) => {
+                        const inStk = options(x).some((o) => available(x, o));
+                        return (
+                          <button key={x.id} onClick={() => detail(x)}>
+                            <img alt="" loading="lazy" src={x.image} />
+                            {productTitle(x)} · {money(x.price)}
+                            {!inStk
+                              ? hi
+                                ? " · उपलब्ध नहीं"
+                                : " · Sold out"
+                              : ""}
+                          </button>
+                        );
+                      })}
+                    </section>
+                  );
+                })()}
               </>
             )}
             {["Your bag", "Checkout"].includes(panel) && (
@@ -1521,6 +1695,18 @@ function App() {
                   <p>
                     {config.location || config.brand}
                     {config.hours ? " · " + config.hours : ""}
+                    {config.features?.showMap && (config.mapUrl || config.location) && (
+                      <>
+                        {" "}
+                        <a
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          href={mapHref(config)}
+                        >
+                          {hi ? "दिशा-निर्देश ↗" : "Directions ↗"}
+                        </a>
+                      </>
+                    )}
                   </p>
                 )}
                 {receipt.note && (
@@ -1565,13 +1751,8 @@ function App() {
                   </ol>
                 )}
                 <p>{receipt.tracking}</p>
-                {receipt.items && <Invoice o={receipt} />}
+                {receipt.items && <Invoice o={receipt} config={config} />}
                 <p>{config.contact}</p>
-                {receipt.items && (
-                  <button className="more" onClick={() => window.print()}>
-                    Print order summary
-                  </button>
-                )}
                 {receipt.status === "pending" && receipt.processing && (
                   <p>
                     We’re confirming the payment link. Stay on this page or save
@@ -1579,8 +1760,10 @@ function App() {
                   </p>
                 )}
                 {receipt.status === "pending" &&
-                  last.id === receipt.id &&
-                  (receipt.paymentUrl || last.url)?.startsWith("https://") && (
+                  (receipt.paymentUrl ||
+                    (last.id === receipt.id && last.url))?.startsWith(
+                    "https://",
+                  ) && (
                     <a
                       className="continue"
                       href={receipt.paymentUrl || last.url}
@@ -1593,24 +1776,27 @@ function App() {
                     className="outline"
                     disabled={busy}
                     onClick={async () => {
+                      if (
+                        !confirm(
+                          hi
+                            ? "क्या आप इस अभुगतान ऑर्डर को रद्द करना चाहते हैं?"
+                            : "Cancel this unpaid order and release reserved stock?",
+                        )
+                      )
+                        return;
                       setBusy(true);
                       setError("");
                       try {
-                        const r = await fetch("/api/orders/cancel-pending", {
-                          method: "POST",
-                          headers: {
-                            "Content-Type": "application/json",
-                            ...(last.requestId
-                              ? { "x-checkout-request": last.requestId }
-                              : {}),
-                          },
-                          body: JSON.stringify({
+                        await post(
+                          "orders/cancel-pending",
+                          {
                             id: receipt.id,
                             requestId: last.requestId,
-                          }),
-                        });
-                        const data = await r.json();
-                        if (!r.ok) throw Error(data.error || "Please retry.");
+                          },
+                          last.requestId
+                            ? { "x-checkout-request": last.requestId }
+                            : {},
+                        );
                         await track(receipt.id);
                       } catch (e) {
                         setError(e.message);
@@ -1640,7 +1826,37 @@ function App() {
                   · {money(receipt.total)}
                 </h3>
                 <p>{receipt.id}</p>
-                {receipt.cod && <p>Cash on delivery</p>}No money was charged.
+                {receipt.cod ? (
+                  <p>
+                    {receipt.pickup
+                      ? hi
+                        ? "दुकान पर भुगतान करें। अभी कोई पैसा नहीं काटा गया।"
+                        : "Pay at the shop counter when picking up. Nothing was charged online."
+                      : hi
+                        ? "डिलीवरी पर भुगतान करें। अभी कोई पैसा नहीं काटा गया।"
+                        : "Pay cash on delivery. Nothing was charged online."}
+                  </p>
+                ) : (
+                  <p>{hi ? "कोई पैसा नहीं काटा गया।" : "No money was charged."}</p>
+                )}
+                {receipt.pickup && (
+                  <p>
+                    {config.location || config.brand}
+                    {config.hours ? " · " + config.hours : ""}
+                    {config.features?.showMap && (config.mapUrl || config.location) && (
+                      <>
+                        {" "}
+                        <a
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          href={mapHref(config)}
+                        >
+                          {hi ? "दिशा-निर्देश ↗" : "Directions ↗"}
+                        </a>
+                      </>
+                    )}
+                  </p>
+                )}
                 <button className="outline" onClick={() => track(receipt.id)}>
                   Track order
                 </button>

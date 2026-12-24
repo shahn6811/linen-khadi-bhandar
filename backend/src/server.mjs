@@ -228,23 +228,27 @@ else if (action === "stock") {
           res.writeHead(404);
           return res.end();
         }
-        const compress =
-          /\.(css|js)$/.test(f) &&
-          /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+        const wantsGzip = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+        const compress = /\.(css|js)$/.test(f) && wantsGzip;
         const key = f + (compress ? ".gz" : "");
         if (!assets.has(key)) {
           const input = readFileSync(join(frontend, f));
           assets.set(key, compress ? gzipSync(input) : input);
         }
-        const bytes =
+        let bytes =
           f === "index.html"
             ? await metadata(assets.get(key), req.url, res)
             : assets.get(key);
+        const gzipHtml =
+          f === "index.html" && wantsGzip && bytes.length >= 1024;
+        if (gzipHtml) bytes = gzipSync(bytes);
         if (/\.(woff2|svg|png|webmanifest)$/.test(f))
           res.setHeader("Cache-Control", "public, max-age=86400");
+        else if (chunkMatch)
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
         else if (/\.(css|js)$/.test(f))
           res.setHeader("Cache-Control", "public, max-age=300");
-        if (compress) res.setHeader("Content-Encoding", "gzip");
+        if (compress || gzipHtml) res.setHeader("Content-Encoding", "gzip");
         res.setHeader("Vary", "Accept-Encoding");
         res.setHeader(
           "Content-Type",

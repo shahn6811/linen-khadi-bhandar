@@ -5,10 +5,15 @@ export function download(rows, shop) {
         "Order",
         "Date",
         "Status",
+        "Fulfilment",
+        "Payment method",
         "Payment mode",
-        "Total INR",
+        "Discount INR",
+        "Coupon",
         "Shipping INR",
+        "Total INR",
         "Tracking",
+        "Note",
       ];
   const parts = shop
     ? rows.flatMap((p) =>
@@ -26,10 +31,15 @@ export function download(rows, shop) {
         o.id,
         o.date,
         o.status,
+        o.pickup ? "pickup" : "delivery",
+        o.cod ? (o.pickup ? "pay-at-counter" : "cod") : "prepaid",
         o.mode,
-        o.total,
+        o.discount || 0,
+        o.coupon || "",
         o.shipping,
+        o.total,
         o.tracking,
+        o.note || "",
       ]);
   const csv = [header, ...parts]
     .map((row) =>

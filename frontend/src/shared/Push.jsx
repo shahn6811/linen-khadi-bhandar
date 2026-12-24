@@ -60,8 +60,9 @@ export function Permission({ owner = false }) {
       if (state.enabled) return await update("disable");
       if ((await Notification.requestPermission()) !== "granted") throw Error();
       const { pushManager: m } = await navigator.serviceWorker.ready;
+      const padded = state.key.replaceAll("-", "+").replaceAll("_", "/");
       const key = Uint8Array.from(
-        atob(state.key.replaceAll("-", "+").replaceAll("_", "/") + "="),
+        atob(padded + "=".repeat((4 - (padded.length % 4)) % 4)),
         (x) => x.charCodeAt(0),
       );
       await update(

@@ -10,18 +10,38 @@ const key = readKey(process.env.ADMIN_TOTP_FILE);
 export const mfa = !!key;
 const maxAge = mode === "live" ? 14400 : 28800;
 let authenticating = false;
-export async function record(event, reference = null) {
-  await db.prepare("INSERT INTO audit(at,event,reference) VALUES(?,?,?)").run(
-    new Date().toISOString(),
-    event,
-    reference,
-  );
+const reqIp = (req) =>
+  String(req?.headers?.["x-forwarded-for"] || "")
+    .split(",")[0]
+    .trim() ||
+  req?.socket?.remoteAddress ||
+  "";
+function scrubMeta(meta) {
+  if (!meta || typeof meta !== "object") return null;
+  const out = {};
+  for (const [k, v] of Object.entries(meta)) {
+    if (/password|token|secret|code|auth|key|cookie/i.test(k)) continue;
+    out[k] = typeof v === "string" ? v.slice(0, 120) : v;
+  }
+  return Object.keys(out).length ? JSON.stringify(out) : null;
+}
+export async function record(event, reference = null, info = {}) {
+  await db
+    .prepare("INSERT INTO audit(at,event,reference,actor,ip,meta) VALUES(?,?,?,?,?,?)")
+    .run(
+      new Date().toISOString(),
+      event,
+      reference,
+      typeof info.actor === "string" ? info.actor.slice(0, 40) : null,
+      typeof info.ip === "string" ? info.ip.slice(0, 64) : null,
+      scrubMeta(info.meta),
+    );
   await db.exec("DELETE FROM audit WHERE id <= (SELECT max(id)-2000 FROM audit)");
 }
-export async function history() {
+export async function history(limit = 50) {
   return await db
-    .prepare("SELECT at,event,reference FROM audit ORDER BY id DESC LIMIT 20")
-    .all();
+    .prepare("SELECT at,event,reference FROM audit ORDER BY id DESC LIMIT ?")
+    .all(Math.max(1, Math.min(200, Number(limit) || 50)));
 }
 export async function signed(token) {
   if (!token) return false;
@@ -84,13 +104,19 @@ export async function authenticate(
     "Create the owner locally.",
   );
   const now = Date.now(),
-    rateKey = "admin:login";
+    ip = reqIp(req),
+    rateKey = "admin:login:" + (ip || "local"),
+    globalKey = "admin:login:all";
   const rl = await db
     .prepare("SELECT count,until FROM rate_limits WHERE key=?")
     .get(rateKey);
+  const grl = await db
+    .prepare("SELECT count,until FROM rate_limits WHERE key=?")
+    .get(globalKey);
   const count = rl && rl.until > now ? rl.count : 0;
+  const gcount = grl && grl.until > now ? grl.count : 0;
   requireValue(
-    !authenticating && count < 6,
+    !authenticating && count < 6 && gcount < 40,
     "Please wait before trying again.",
   );
   validPassword(password);
@@ -102,6 +128,9 @@ export async function authenticate(
   await db
     .prepare("INSERT OR REPLACE INTO rate_limits VALUES(?,?,?,?)")
     .run(rateKey, count + 1, now, rl && rl.until > now ? rl.until : now + 60000);
+  await db
+    .prepare("INSERT OR REPLACE INTO rate_limits VALUES(?,?,?,?)")
+    .run(globalKey, gcount + 1, now, grl && grl.until > now ? grl.until : now + 60000);
   try {
     const accepted =
       !user || timingSafeEqual(user.hash, await hash(password, user.salt));
@@ -111,7 +140,7 @@ export async function authenticate(
     );
     const step = key ? verifiedStep(key, code, last) : null;
     if (!accepted || (key && step === null)) {
-      await record("Sign-in check failed");
+      await record("Sign-in check failed", null, { actor: "anonymous", ip });
       requireValue(
         false,
         mfa
@@ -141,6 +170,8 @@ export async function authenticate(
           : user
             ? "Signed in"
             : "Owner created",
+        null,
+        { actor: "owner", ip },
       );
     });
     await db.prepare("DELETE FROM rate_limits WHERE key=?").run(rateKey);

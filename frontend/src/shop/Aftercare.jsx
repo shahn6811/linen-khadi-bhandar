@@ -1,8 +1,28 @@
 import { hi } from "../shared/words.js";
 import { useState } from "react";
 import { Invoice } from "../shared/Invoice.jsx";
-export function Aftercare({ o, a, show }) {
-  const [kind, set] = useState("return");
+const kindLabel = (k) =>
+  hi
+    ? { cancel: "रद्द", return: "वापसी", exchange: "बदलाव" }[k] || k
+    : { cancel: "Cancel", return: "Return", exchange: "Exchange" }[k] || k;
+const stateLabel = (s) =>
+  hi
+    ? {
+        open: "खुला",
+        approved: "स्वीकृत",
+        declined: "अस्वीकृत",
+        completed: "पूरा हुआ",
+      }[s] || s
+    : {
+        open: "Open",
+        approved: "Approved",
+        declined: "Declined",
+        completed: "Completed",
+      }[s] || s;
+export function Aftercare({ o, a, show, returnDays = 0 }) {
+  const [kind, set] = useState("return"),
+    [reason, setReason] = useState(""),
+    [sentMsg, setSentMsg] = useState(false);
   const cancel = [
     "test-paid",
     "paid",
@@ -10,6 +30,11 @@ export function Aftercare({ o, a, show }) {
     "cod-due",
     "packed",
   ].includes(o.status);
+  const deliveredAt = Date.parse(o.deliveredAt || o.date);
+  const windowOpen =
+    !returnDays ||
+    (Number.isFinite(deliveredAt) &&
+      Date.now() - deliveredAt <= returnDays * 86400000);
   const options = o.lines.flatMap((l, i) =>
     l.variant === "roll"
       ? []
@@ -45,9 +70,16 @@ export function Aftercare({ o, a, show }) {
           </button>
         </details>
       )}
+      {sentMsg && (
+        <p role="status">
+          {hi
+            ? "आपका अनुरोध दुकान को भेज दिया गया।"
+            : "Your request has been sent to the shop."}
+        </p>
+      )}
       {o.cases.map((c, i) => (
         <p key={i}>
-          {c.kind} · {c.state} {c.size} {c.note}
+          {kindLabel(c.kind)} · {stateLabel(c.state)} {c.size} {c.note}
           {c.pickup && (
             <small>
               {hi ? "वापसी पिकअप" : "Return pickup"} · {c.pickup}
@@ -61,24 +93,37 @@ export function Aftercare({ o, a, show }) {
           )}
         </p>
       ))}
-      {(cancel || o.status === "delivered") &&
+      {o.status === "delivered" &&
+        !windowOpen &&
+        !o.cases.some((c) => ["open", "approved"].includes(c.state)) && (
+          <small>
+            {hi
+              ? `${returnDays} दिन की वापसी / बदलाव अवधि समाप्त हो चुकी है।`
+              : `The ${returnDays}-day return or exchange window has closed.`}
+          </small>
+        )}
+      {(cancel || (o.status === "delivered" && windowOpen)) &&
         !o.cases.some((c) => ["open", "approved"].includes(c.state)) && (
           <details>
             <summary>
               {cancel ? "Request cancellation" : "Return or exchange"}
             </summary>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget),
                   target = options[Number(f.get("option"))];
-                a.act("request", {
+                const ok = await a.act("request", {
                   id: o.id,
                   kind: cancel ? "cancel" : kind,
-                  reason: f.get("reason"),
+                  reason: reason.trim(),
                   line: target?.i,
                   size: target?.v,
                 });
+                if (ok) {
+                  setReason("");
+                  setSentMsg(true);
+                }
               }}
             >
               {!cancel && (
@@ -106,9 +151,16 @@ export function Aftercare({ o, a, show }) {
               )}
               <label>
                 Reason
-                <textarea required name="reason" maxLength={300} />
+                <textarea
+                  required
+                  name="reason"
+                  maxLength={300}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+                <small>{reason.length}/300</small>
               </label>
-              <button disabled={a.busy}>Send request</button>
+              <button disabled={a.busy || !reason.trim()}>Send request</button>
             </form>
           </details>
         )}
@@ -139,8 +191,10 @@ export function Fit({ p }) {
       <button
         type="button"
         onClick={() => {
+          const n = Number(value);
+          if (n > 0)
+            set((cm ? n / 2.54 : n * 2.54).toFixed(1));
           toggle(!cm);
-          set("");
         }}
       >
         {cm ? "cm → in" : "in → cm"}

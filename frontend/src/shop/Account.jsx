@@ -6,13 +6,13 @@ import { Bell, UserRound, MapPin, Trash2 } from "lucide-react";
 import { money } from "../shared/money.js";
 import { hi } from "../shared/words.js";
 import { notify, Permission } from "../shared/Alerts.jsx";
-export async function post(url, data) {
+export async function post(url, data, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const r = await fetch("/api/" + url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...extraHeaders },
       body: JSON.stringify(data),
       signal: controller.signal,
     });
@@ -54,6 +54,8 @@ export function useAccount(products, demo) {
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
   const serial = useRef(0);
+  const productsRef = useRef(products);
+  productsRef.current = products;
   async function act(action = "session", fields = {}) {
     const key = ++serial.current;
     fail("");
@@ -62,16 +64,42 @@ export function useAccount(products, demo) {
       const result = await post("member", { ...fields, action });
       if (key === serial.current) set(result);
       if (
-        ["register", "login", "logout", "otpFinish", "phoneOtpFinish"].includes(
-          action,
-        )
+        [
+          "register",
+          "login",
+          "logout",
+          "deleteAccount",
+          "otpFinish",
+          "phoneOtpFinish",
+        ].includes(action)
       ) {
         try {
-          if (result.user?.id) carryBag(result.user.id);
+          if (result.user?.id) {
+            const merged = carryBag(result.user.id, productsRef.current);
+            if (merged.length) {
+              await post("member", {
+                action: "cart",
+                accountId: result.user.id,
+                items: merged,
+              }).catch(() => {});
+            }
+            const nextLikes = await mergeGuestLikes(
+              result.user.id,
+              productsRef.current,
+              result.likes || [],
+            );
+            if (nextLikes && key === serial.current)
+              set((prev) => ({ ...prev, likes: nextLikes }));
+          } else if (action === "deleteAccount" && data.user?.id) {
+            for (const k of ["likes", "bag", "recent", "compare", "last-order"])
+              localStorage.removeItem("lkb:" + data.user.id + ":" + k);
+          }
           localStorage.lkbIdentity = crypto.randomUUID();
           sessionStorage.removeItem("attempt");
-          for (const k of ["likes", "bag", "recent", "compare", "last-order"])
+          for (const k of ["likes", "bag", "recent", "compare", "last-order"]) {
             sessionStorage.removeItem("lkb:guest:" + k);
+            localStorage.removeItem("lkb:guest:" + k);
+          }
         } catch {}
       }
       return true;
@@ -141,21 +169,85 @@ export function useAccount(products, demo) {
     ready,
   };
 }
-export function carryBag(uid) {
+export function carryBag(uid, products = []) {
   try {
     const k = "lkb:" + uid + ":bag",
-      guest = JSON.parse(sessionStorage.getItem("lkb:guest:bag") || "[]"),
+      rawGuest =
+        localStorage.getItem("lkb:guest:bag") ??
+        sessionStorage.getItem("lkb:guest:bag") ??
+        "[]",
+      guest = JSON.parse(rawGuest),
       bag = JSON.parse(localStorage.getItem(k) || "[]");
-    if (guest.length) {
-      for (const l of guest) {
-        const old = bag.find((x) => x.id === l.id && x.option === l.option);
-        if (old) old.qty = Math.min(99, old.qty + l.qty);
-        else bag.push(l);
+    if (!Array.isArray(guest) || !guest.length) return bag;
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const next = Array.isArray(bag) ? bag.map((x) => ({ ...x })) : [];
+    for (const l of guest) {
+      if (
+        typeof l?.id !== "string" ||
+        typeof l.option !== "string" ||
+        !Number.isInteger(l.qty) ||
+        l.qty < 1
+      )
+        continue;
+      const old = next.find((x) => x.id === l.id && x.option === l.option);
+      const p = byId.get(l.id);
+      const usedOther = p?.fabric
+        ? next
+            .filter((x) => x.id === l.id && x !== old)
+            .reduce((n, x) => n + x.qty * Number(x.option), 0)
+        : 0;
+      const maxUnits = p
+        ? p.fabric
+          ? Math.max(
+              0,
+              Math.floor(
+                ((p.stock?.roll ?? 0) - usedOther) / Number(l.option || 1),
+              ),
+            )
+          : Math.max(0, p.stock?.[l.option] ?? 0)
+        : 99;
+      const desired = Math.min(99, (old?.qty || 0) + l.qty);
+      const qty = p ? Math.min(desired, maxUnits) : desired;
+      if (qty > 0) {
+        if (old) old.qty = qty;
+        else next.push({ id: l.id, option: l.option, qty });
       }
-      localStorage.setItem(k, JSON.stringify(bag));
-      sessionStorage.removeItem("lkb:guest:bag");
     }
-  } catch {}
+    localStorage.setItem(k, JSON.stringify(next));
+    localStorage.removeItem("lkb:guest:bag");
+    sessionStorage.removeItem("lkb:guest:bag");
+    return next;
+  } catch {
+    return [];
+  }
+}
+export async function mergeGuestLikes(uid, products = [], existing = []) {
+  try {
+    const raw =
+      localStorage.getItem("lkb:guest:likes") ??
+      sessionStorage.getItem("lkb:guest:likes") ??
+      "[]";
+    const guest = JSON.parse(raw);
+    localStorage.removeItem("lkb:guest:likes");
+    sessionStorage.removeItem("lkb:guest:likes");
+    if (!Array.isArray(guest) || !guest.length) return null;
+    const valid = new Set(products.map((p) => p.id));
+    const current = new Set(existing);
+    for (const id of guest) {
+      if (typeof id !== "string" || current.has(id) || (valid.size && !valid.has(id)))
+        continue;
+      const res = await post("member", {
+        action: "wishlist",
+        accountId: uid,
+        id,
+        saved: true,
+      }).catch(() => null);
+      if (res) current.add(id);
+    }
+    return [...current];
+  } catch {
+    return null;
+  }
 }
 export function Account({ account: a, track, detail, show, config }) {
   const [section, go] = useState("My orders");
@@ -172,6 +264,18 @@ export function Account({ account: a, track, detail, show, config }) {
     [email, setEmail] = useState(""),
     [phone, setPhone] = useState(""),
     [profileName, setProfileName] = useState(""),
+    [skipName, setSkipName] = useState(() => {
+      try {
+        return sessionStorage.getItem("lkbSkipName") === "1";
+      } catch {
+        return false;
+      }
+    }),
+    [emailSent, setEmailSent] = useState(false),
+    [phoneSent, setPhoneSent] = useState(false),
+    [editingAddr, setEditingAddr] = useState(null),
+    [confirmDelete, setConfirmDelete] = useState(false),
+    [reviewPreview, setReviewPreview] = useState(""),
     [status, message] = useState(""),
     [sending, send] = useState(false),
     [seconds, tick] = useState(0),
@@ -201,6 +305,7 @@ export function Account({ account: a, track, detail, show, config }) {
         lang: hi ? "hi" : "en",
       });
       page("code");
+      setEmailSent(true);
       tick(30);
     } catch (err) {
       message(err.message);
@@ -220,6 +325,7 @@ export function Account({ account: a, track, detail, show, config }) {
         lang: hi ? "hi" : "en",
       });
       page("phoneCode");
+      setPhoneSent(true);
       tick(30);
     } catch (err) {
       message(err.message);
@@ -257,15 +363,19 @@ export function Account({ account: a, track, detail, show, config }) {
                 ? hi
                   ? "कोड दर्ज करें"
                   : "Check your email"
-                : step === "reset"
+                : step === "phoneCode"
                   ? hi
-                    ? "खाता पुनर्प्राप्ति"
-                    : "Recover your account"
-                  : create
-                    ? "Create account"
-                    : hi
-                      ? "स्वागत है"
-                      : "Welcome"}
+                    ? "फ़ोन देखें"
+                    : "Check your phone"
+                  : step === "reset"
+                    ? hi
+                      ? "खाता पुनर्प्राप्ति"
+                      : "Recover your account"
+                    : create
+                      ? "Create account"
+                      : hi
+                        ? "स्वागत है"
+                        : "Welcome"}
             </h3>
             {config.phoneLoginReady &&
               config.features?.emailLogin &&
@@ -274,14 +384,14 @@ export function Account({ account: a, track, detail, show, config }) {
                   <button
                     type="button"
                     aria-pressed={step === "phone" || step === "phoneCode"}
-                    onClick={() => switchTo("phone")}
+                    onClick={() => switchTo(phoneSent && phone ? "phoneCode" : "phone")}
                   >
                     {hi ? "मोबाइल (+91)" : "Mobile (+91)"}
                   </button>
                   <button
                     type="button"
                     aria-pressed={step === "email" || step === "code"}
-                    onClick={() => switchTo("email")}
+                    onClick={() => switchTo(emailSent && email ? "code" : "email")}
                   >
                     {hi ? "ईमेल" : "Email"}
                   </button>
@@ -539,7 +649,7 @@ export function Account({ account: a, track, detail, show, config }) {
               Sign out
             </button>
           </div>
-          {!a.user.name && (
+          {!a.user.name && !skipName && (
             <form
               className="desk"
               onSubmit={async (e) => {
@@ -564,9 +674,22 @@ export function Account({ account: a, track, detail, show, config }) {
                   onChange={(e) => setProfileName(e.target.value)}
                 />
               </label>
-              <button className="outline" disabled={a.busy || !profileName.trim()}>
-                {hi ? "नाम सहेजें" : "Save name"}
-              </button>
+              <div className="pair">
+                <button className="outline" disabled={a.busy || !profileName.trim()}>
+                  {hi ? "नाम सहेजें" : "Save name"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      sessionStorage.setItem("lkbSkipName", "1");
+                    } catch {}
+                    setSkipName(true);
+                  }}
+                >
+                  {hi ? "अभी छोड़ें" : "Skip for now"}
+                </button>
+              </div>
             </form>
           )}
           <div className="memberTabs">
@@ -646,7 +769,40 @@ export function Account({ account: a, track, detail, show, config }) {
               </section>
             )}
             {section === "Account security" && (
-              <Recovery key={a.user.id} account={a} post={post} />
+              <>
+                <Recovery key={a.user.id} account={a} post={post} />
+                <details className="desk dangerBox">
+                  <summary>{hi ? "खाता हटाएँ" : "Delete account"}</summary>
+                  <p>
+                    {hi
+                      ? "आपकी प्रोफ़ाइल, सहेजे गए पते, बैग, विशलिस्ट, स्टॉक अलर्ट और समीक्षाएँ स्थायी रूप से हटा दी जाएँगी। पुराने ऑर्डर लेखांकन के लिए सुरक्षित रहेंगे।"
+                      : "Your profile, saved addresses, bag, wishlist, stock alerts and reviews will be permanently deleted. Past order records remain for accounting."}
+                  </p>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={confirmDelete}
+                      onChange={(e) => setConfirmDelete(e.target.checked)}
+                    />
+                    {hi
+                      ? "मैं समझता/समझती हूँ कि यह वापस नहीं होगा।"
+                      : "I understand this cannot be undone."}
+                  </label>
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={a.busy || !confirmDelete}
+                    onClick={async () => {
+                      if (await a.act("deleteAccount", { confirm: true })) {
+                        setConfirmDelete(false);
+                        show("");
+                      }
+                    }}
+                  >
+                    {hi ? "स्थायी रूप से खाता हटाएँ" : "Permanently delete account"}
+                  </button>
+                </details>
+              </>
             )}
             {section === "My orders" && (
               <details className="desk">
@@ -664,10 +820,41 @@ export function Account({ account: a, track, detail, show, config }) {
                 {a.addresses.map((v) => (
                   <div className="entry" key={v.id}>
                     <div>
-                      {v.name}
+                      <strong>
+                        {v.name}
+                        {v.isDefault
+                          ? hi
+                            ? " · डिफ़ॉल्ट"
+                            : " · Default"
+                          : ""}
+                      </strong>
                       <small>
                         {v.address} · {v.city} {v.state} {v.pin}
                       </small>
+                      <div className="pair">
+                        <button
+                          type="button"
+                          className="outline"
+                          onClick={() => {
+                            setEditingAddr(v);
+                            add(true);
+                          }}
+                        >
+                          {hi ? "बदलें" : "Edit"}
+                        </button>
+                        {!v.isDefault && (
+                          <button
+                            type="button"
+                            className="outline"
+                            disabled={a.busy}
+                            onClick={() =>
+                              a.act("defaultAddress", { id: v.id })
+                            }
+                          >
+                            {hi ? "डिफ़ॉल्ट बनाएँ" : "Set default"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <button
                       aria-label="Remove address"
@@ -680,17 +867,41 @@ export function Account({ account: a, track, detail, show, config }) {
                     </button>
                   </div>
                 ))}
-                <button className="outline" onClick={() => add(!address)}>
+                <button
+                  className="outline"
+                  onClick={() => {
+                    if (address) {
+                      add(false);
+                      setEditingAddr(null);
+                    } else {
+                      setEditingAddr(null);
+                      add(true);
+                    }
+                  }}
+                >
                   <MapPin size={16} />
                   {address ? "Cancel" : "Add address"}
                 </button>
                 {address && (
-                  <form onSubmit={form("address", () => add(false))}>
+                  <form
+                    key={editingAddr?.id || "new"}
+                    onSubmit={form(
+                      editingAddr ? "editAddress" : "address",
+                      () => {
+                        add(false);
+                        setEditingAddr(null);
+                      },
+                    )}
+                  >
+                    {editingAddr && (
+                      <input type="hidden" name="id" value={editingAddr.id} />
+                    )}
                     {fields.map((k, i) => (
                       <label key={k}>
                         {labels[i]}
                         <input
                           name={k}
+                          defaultValue={editingAddr?.[k] || ""}
                           required={k !== "email"}
                           type={k === "email" ? "email" : "text"}
                           maxLength={k === "phone" ? 10 : k === "pin" ? 6 : 150}
@@ -701,7 +912,11 @@ export function Account({ account: a, track, detail, show, config }) {
                       </label>
                     ))}
                     <button disabled={a.busy} className="primary">
-                      Save address
+                      {editingAddr
+                        ? hi
+                          ? "बदलाव सहेजें"
+                          : "Save changes"
+                        : "Save address"}
                     </button>
                   </form>
                 )}
@@ -740,19 +955,86 @@ export function Account({ account: a, track, detail, show, config }) {
                 {!a.orders.length && (
                   <p>Orders placed while signed in appear here.</p>
                 )}
-                {a.orders.map((o) => (
+                {a.orders.map((o) => {
+                  const statusText =
+                    (hi
+                      ? {
+                          "cod-review": "फ़ोन सत्यापन बाकी है",
+                          "cod-due": o.pickup
+                            ? "दुकान पर भुगतान"
+                            : "डिलीवरी पर भुगतान",
+                          "test-paid": "टेस्ट भुगतान सफल",
+                          pending: "भुगतान लंबित",
+                          paid: "भुगतान मिला",
+                          failed: "भुगतान विफल",
+                          expired: "समय समाप्त",
+                          cancelled: "ऑर्डर रद्द",
+                          refunded: "पैसे वापस",
+                          "test-refunded": "टेस्ट रिफ़ंड हुआ",
+                          refunding: "रिफ़ंड जारी",
+                          "refund-review": "रिफ़ंड जाँच में",
+                          "refund-failed": "रिफ़ंड विफल",
+                          packed: "पैक हुआ",
+                          shipped: o.pickup
+                            ? "पिकअप के लिए तैयार"
+                            : "भेजा गया",
+                          delivered: o.pickup ? "ले लिया गया" : "पहुँच गया",
+                        }
+                      : {
+                          "cod-review": "Awaiting phone confirmation",
+                          "cod-due": o.pickup
+                            ? "Pay at counter"
+                            : "Cash on delivery",
+                          "test-paid": "Test payment confirmed",
+                          pending: "Awaiting payment",
+                          paid: "Payment received",
+                          failed: "Payment failed",
+                          expired: "Link expired",
+                          cancelled: "Cancelled",
+                          refunded: "Refund completed",
+                          "test-refunded": "Test refunded",
+                          refunding: "Refund in progress",
+                          "refund-review": "Refund under review",
+                          "refund-failed": "Refund failed",
+                          packed: "Packed",
+                          shipped: o.pickup ? "Ready for pickup" : "Shipped",
+                          delivered: o.pickup ? "Picked up" : "Delivered",
+                        })[o.status] || o.status;
+                  return (
                   <section className="ticket" key={o.id}>
                     <div className="pair">
                       <strong>{money(o.total)}</strong>
                       <button className="outline" onClick={() => track(o.id)}>
-                        Track order
+                        {o.status === "pending"
+                          ? hi
+                            ? "भुगतान पूरा करें"
+                            : "Complete payment"
+                          : "Track order"}
                       </button>
                     </div>
                     <small>
-                      {new Date(o.date).toLocaleDateString("en-IN")} ·{" "}
-                      {o.status}
+                      {new Date(o.date).toLocaleDateString(
+                        hi ? "hi-IN" : "en-IN",
+                      )}{" "}
+                      · {statusText}
+                      {o.pickup
+                        ? hi
+                          ? " · दुकान से लें"
+                          : " · Store pickup"
+                        : ""}
                     </small>
-                    <Aftercare o={o} a={a} show={show} />
+                    {o.note && (
+                      <small>
+                        {hi ? "नोट: " : "Note: "}
+                        {o.note}
+                      </small>
+                    )}
+                    <Aftercare
+                      o={o}
+                      a={a}
+                      show={show}
+                      returnDays={config.fulfilment?.returnDays || 0}
+                    />
                     {o.lines.map((l, i) => {
                       const id = o.id + i,
                         previous = a.reviews.find((r) => r.sku === l.id);
@@ -810,8 +1092,43 @@ export function Account({ account: a, track, detail, show, config }) {
                                   name="photo"
                                   type="file"
                                   accept="image/png,image/jpeg,image/webp"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (reviewPreview)
+                                      URL.revokeObjectURL(reviewPreview);
+                                    setReviewPreview(
+                                      file ? URL.createObjectURL(file) : "",
+                                    );
+                                  }}
                                 />
                               </label>
+                              {reviewPreview && (
+                                <div className="pair">
+                                  <img
+                                    src={reviewPreview}
+                                    alt="Preview"
+                                    style={{
+                                      width: 64,
+                                      height: 64,
+                                      objectFit: "cover",
+                                      borderRadius: 6,
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="outline"
+                                    onClick={(e) => {
+                                      const input =
+                                        e.currentTarget.form.elements.photo;
+                                      if (input) input.value = "";
+                                      URL.revokeObjectURL(reviewPreview);
+                                      setReviewPreview("");
+                                    }}
+                                  >
+                                    {hi ? "फ़ोटो हटाएँ" : "Remove photo"}
+                                  </button>
+                                </div>
+                              )}
                               {photoError && (
                                 <p role="alert">
                                   Choose a JPG, PNG or WebP up to 20 MB.
@@ -827,7 +1144,8 @@ export function Account({ account: a, track, detail, show, config }) {
                       );
                     })}
                   </section>
-                ))}
+                  );
+                })}
               </>
             )}
           </div>
@@ -836,9 +1154,11 @@ export function Account({ account: a, track, detail, show, config }) {
     </div>
   );
 }
-export function Feedback({ account: a, p, show }) {
+export function Feedback({ account: a, p, show, onAuthRedirect }) {
   const missing = p.options.filter((o) => !inStock(p, o));
   const reviews = p.reviews || [];
+  const [shown, setShown] = useState(5);
+  const [photoZoom, setPhotoZoom] = useState("");
   return (
     <div className="suite">
       {missing.length > 0 && (
@@ -853,14 +1173,17 @@ export function Feedback({ account: a, p, show }) {
                 className="outline"
                 key={option}
                 disabled={a.busy}
-                onClick={() =>
-                  a.user
-                    ? a.act(watching ? "unwatch" : "watch", {
-                        id: p.id,
-                        option,
-                      })
-                    : show("My account")
-                }
+                onClick={() => {
+                  if (a.user) {
+                    a.act(watching ? "unwatch" : "watch", {
+                      id: p.id,
+                      option,
+                    });
+                  } else {
+                    onAuthRedirect?.();
+                    show("My account");
+                  }
+                }}
               >
                 <Bell size={15} />
                 {watching
@@ -899,34 +1222,70 @@ export function Feedback({ account: a, p, show }) {
             ).toFixed(1)}{" "}
             / 5 · {reviews.length}
           </strong>
-          {reviews.map((r, i) => (
+          {reviews.slice(0, shown).map((r, i) => (
             <div className="ticket" key={i}>
               <small>{"★".repeat(r.stars)} · Verified purchase</small>
               <p>{r.body}</p>
               {r.photo && (
-                <img
-                  loading="lazy"
-                  width="150"
-                  src={r.photo}
-                  alt="Review photo"
-                />
+                <button
+                  type="button"
+                  style={{ padding: 0, background: "none", border: 0 }}
+                  onClick={() => setPhotoZoom(r.photo)}
+                >
+                  <img
+                    loading="lazy"
+                    width="150"
+                    height="150"
+                    style={{ objectFit: "cover", borderRadius: 6 }}
+                    src={r.photo}
+                    alt="Review photo"
+                  />
+                </button>
               )}
             </div>
           ))}
+          {reviews.length > shown && (
+            <button
+              type="button"
+              className="outline"
+              onClick={() => setShown((n) => n + 5)}
+            >
+              {hi
+                ? `और समीक्षाएँ देखें (${reviews.length - shown})`
+                : `Show more reviews (${reviews.length - shown})`}
+            </button>
+          )}
         </>
+      )}
+      {photoZoom && (
+        <div className="lightbox" onClick={() => setPhotoZoom("")}>
+          <img
+            src={photoZoom}
+            alt="Review photo"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button aria-label="Close enlarged photo" autoFocus>
+            ×
+          </button>
+        </div>
       )}
     </div>
   );
 }
-export function Addresses({ account, setPin }) {
+export function Addresses({ account, setPin, onSelect }) {
   if (!account.addresses?.length) return null;
+  const def = account.addresses.find((row) => row.isDefault);
   return (
     <label className="field">
       Saved addresses
       <select
-        defaultValue=""
+        defaultValue={def?.id || ""}
         onChange={(e) => {
           const v = account.addresses.find((row) => row.id === e.target.value);
+          if (onSelect) {
+            onSelect(v);
+            return;
+          }
           for (const k of fields) {
             if (k === "pin") setPin(v?.pin || "");
             else if (e.target.form.elements[k])
@@ -941,7 +1300,8 @@ export function Addresses({ account, setPin }) {
         <option value="">Enter manually</option>
         {account.addresses.map((v) => (
           <option key={v.id} value={v.id}>
-            {v.name} · {v.address} {v.pin}
+            {v.name}
+            {v.isDefault ? " ★" : ""} · {v.address} {v.pin}
           </option>
         ))}
       </select>

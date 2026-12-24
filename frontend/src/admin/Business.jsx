@@ -25,6 +25,10 @@ import {
   Users,
   Star,
 } from "lucide-react";
+const sumINR = (vals) =>
+  Math.round(vals.reduce((n, v) => n + Math.round(Number(v || 0) * 100), 0)) / 100;
+const shiftDay = (days) =>
+  new Date(Date.now() + 19800000 - days * 86400000).toISOString().slice(0, 10);
 const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 const features = [
   ["Counter sale", PackageCheck],
@@ -48,15 +52,17 @@ export function BusinessBar({ open, data, go }) {
       new Date(Date.parse(o.date) + 19800000).toISOString().slice(0, 10) ===
         today(),
   );
-  const revenue = daily
-    .filter(
-      (o) =>
-        (!o.cod || o.status === "delivered") &&
-        ["test-paid", "paid", "packed", "shipped", "delivered"].includes(
-          o.status,
-        ),
-    )
-    .reduce((s, o) => s + o.total, 0);
+  const revenue = sumINR(
+    daily
+      .filter(
+        (o) =>
+          (!o.cod || o.status === "delivered") &&
+          ["test-paid", "paid", "packed", "shipped", "delivered"].includes(
+            o.status,
+          ),
+      )
+      .map((o) => o.total),
+  );
   const initial = useRef(null),
     [alerts, set] = useState([]);
   useEffect(() => {
@@ -119,13 +125,19 @@ export function BusinessBar({ open, data, go }) {
             <Icon />
             {title}
             {title === "Requests" &&
-              data.management?.cases.some((c) =>
-                ["open", "approved"].includes(c.state),
-              ) &&
-              " •"}
+              (() => {
+                const n = data.management?.cases.filter((c) =>
+                  ["open", "approved"].includes(c.state),
+                ).length;
+                return n > 0 ? <b className="badge warn">{n}</b> : null;
+              })()}
             {title === "Reviews" &&
-              data.management?.reviews.some((r) => r.status === "pending") &&
-              " •"}
+              (() => {
+                const n = data.management?.reviews.filter(
+                  (r) => r.status === "pending",
+                ).length;
+                return n > 0 ? <b className="badge warn">{n}</b> : null;
+              })()}
           </button>
         ))}
       </aside>
@@ -135,7 +147,8 @@ export function BusinessBar({ open, data, go }) {
 export function Business({ title, data, save, busy, dirty }) {
   const { management: m, products, orders } = data;
   const [from, start] = useState(today().slice(0, 8) + "01"),
-    [to, end] = useState(today());
+    [to, end] = useState(today()),
+    [reviewFilter, setReviewFilter] = useState("all");
   const submit = (action) => (e) => {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.currentTarget));
@@ -163,10 +176,10 @@ export function Business({ title, data, save, busy, dirty }) {
     });
   const expenses = m.expenses.filter((x) => x.day >= from && x.day <= to);
   const lines = sales.flatMap((o) => o.lines);
-  const total = sales.reduce((n, o) => n + o.total, 0),
-    out = expenses.reduce((n, x) => n + x.amount, 0);
+  const total = sumINR(sales.map((o) => o.total)),
+    out = sumINR(expenses.map((x) => x.amount));
   const incomplete = lines.some((l) => l.unitCost == null);
-  const costs = lines.reduce((n, l) => n + (l.unitCost || 0) * l.units, 0);
+  const costs = sumINR(lines.map((l) => (l.unitCost || 0) * l.units));
   return (
     <div
       className="suite"
@@ -408,25 +421,47 @@ export function Business({ title, data, save, busy, dirty }) {
           ))}
         </>
       )}
-      {title === "Reviews" && (
+      {title === "Reviews" && (() => {
+        const shownReviews = m.reviews.filter(
+          (r) => reviewFilter === "all" || r.status === reviewFilter,
+        );
+        return (
         <>
           <p>Only approved reviews from delivered orders appear in the shop.</p>
-          {!m.reviews.length && <p>No reviews yet.</p>}
-          {m.reviews.map((r) => (
+          <div className="pair" style={{ flexWrap: "wrap", gap: 6 }}>
+            {["all", "pending", "approved", "hidden"].map((st) => (
+              <button
+                type="button"
+                key={st}
+                className={reviewFilter === st ? "primary" : "outline"}
+                aria-pressed={reviewFilter === st}
+                onClick={() => setReviewFilter(st)}
+              >
+                {st} ({st === "all" ? m.reviews.length : m.reviews.filter((r) => r.status === st).length})
+              </button>
+            ))}
+          </div>
+          {!shownReviews.length && <p>No reviews yet.</p>}
+          {shownReviews.map((r) => (
             <div key={r.member + r.sku} className="ticket">
               <strong>
                 {r.sku} · {"★".repeat(r.stars)}
               </strong>
-              <small>{r.status}</small>
+              <small>
+                {r.status}
+                {r.at ? " · " + new Date(r.at).toLocaleDateString("en-IN") : ""}
+              </small>
               <p>{r.body}</p>
               {r.photo && (
                 <img
                   width="150"
+                  height="150"
+                  style={{ objectFit: "cover", borderRadius: 6 }}
                   alt="Review photo"
                   src={"/api/admin/review/" + r.photo.split("/").pop()}
                 />
               )}
-              <div className="pair">
+              <div className="pair" style={{ flexWrap: "wrap" }}>
                 {["approved", "hidden"].map((status) => (
                   <button
                     className="outline"
@@ -445,13 +480,53 @@ export function Business({ title, data, save, busy, dirty }) {
                     {status === "approved" ? "Approve" : "Hide"}
                   </button>
                 ))}
+                <button
+                  className="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      askDialog(
+                        "Permanently delete this review and its photo?",
+                      )
+                    )
+                      save({
+                        action: "deleteReview",
+                        member: r.member,
+                        at: r.at,
+                        id: r.sku,
+                      });
+                  }}
+                >
+                  Delete
+                </button>
               </div>
             </div>
           ))}
         </>
-      )}
+        );
+      })()}
       {title === "Reports" && (
         <>
+          <div className="pair" style={{ flexWrap: "wrap", gap: 6 }}>
+            {[
+              ["Today", today(), today()],
+              ["7d", shiftDay(6), today()],
+              ["30d", shiftDay(29), today()],
+              ["Month", today().slice(0, 8) + "01", today()],
+            ].map(([label, s, e]) => (
+              <button
+                type="button"
+                key={label}
+                className={from === s && to === e ? "primary" : "outline"}
+                onClick={() => {
+                  start(s);
+                  end(e);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="fields">
             <label>
               From
@@ -478,18 +553,42 @@ export function Business({ title, data, save, busy, dirty }) {
             provider fees as expenses.
           </p>
           {(() => {
+            const rangeOrders = orders.filter((o) => {
+              if (!o.date) return false;
+              const d = new Date(Date.parse(o.date) + 19800000)
+                .toISOString()
+                .slice(0, 10);
+              return d >= from && d <= to;
+            });
+            const pendingCod = rangeOrders.filter(
+              (o) =>
+                o.cod &&
+                ["cod-review", "cod-due", "packed", "shipped"].includes(
+                  o.status,
+                ),
+            );
+            const cancelledRefunded = rangeOrders.filter((o) =>
+              ["cancelled", "refunded", "test-refunded"].includes(o.status),
+            );
             const walkIns = (m.counterSales || []).filter(
               (x) => x.day >= from && x.day <= to,
             );
-            const walkInTotal =
-              Math.round(walkIns.reduce((n, x) => n + x.amount, 0) * 100) / 100;
+            const walkInTotal = sumINR(walkIns.map((x) => x.amount));
             return [
               ["Orders", sales.length],
               ["Online sales", money(total)],
+              [
+                "Pending COD / Counter",
+                `${pendingCod.length} · ${money(sumINR(pendingCod.map((o) => o.total)))}`,
+              ],
+              [
+                "Cancelled / Refunded",
+                `${cancelledRefunded.length} · ${money(sumINR(cancelledRefunded.map((o) => o.total)))}`,
+              ],
               ["Walk-in counter sales", `${walkIns.length} · ${money(walkInTotal)}`],
               [
                 "Discounts",
-                money(sales.reduce((n, o) => n + (o.discount || 0), 0)),
+                money(sumINR(sales.map((o) => o.discount || 0))),
               ],
               ["Recorded product costs", money(costs)],
               ["Expenses", money(out)],
@@ -562,6 +661,9 @@ export function Team({ back }) {
   const [state, set] = useState({}),
     [error, fail] = useState(""),
     [busy, wait] = useState(false),
+    [stockMode, setStockMode] = useState("bulk"),
+    [orderFilter, setOrderFilter] = useState("all"),
+    [saleSku, setSaleSku] = useState(""),
     [revision, bump] = useState(0),
     dirty = useRef(false);
   async function run(input) {
@@ -571,6 +673,7 @@ export function Team({ back }) {
       const result = await api("team", input);
       set(result);
       dirty.current = false;
+      setSaleSku("");
       bump((x) => x + 1);
     } catch (e) {
       fail(e.message);
@@ -584,7 +687,9 @@ export function Team({ back }) {
   }, []);
   const form = (action, extra) => (e) => {
     e.preventDefault();
-    run({ ...Object.fromEntries(new FormData(e.target)), ...extra, action });
+    const raw = Object.fromEntries(new FormData(e.target));
+    if (action === "counterSale") raw.qty = Number(raw.qty);
+    run({ ...raw, ...extra, action });
   };
   return (
     <main className="suite team">
@@ -635,18 +740,110 @@ export function Team({ back }) {
             Refresh
           </button>
           {state.products ? (
-            <Bulk
-              key={revision}
-              products={state.products}
-              save={run}
-              busy={busy}
-              staff
-              dirty={dirty}
-            />
+            <>
+              <div className="pair" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className={stockMode === "bulk" ? "primary" : "outline"}
+                  onClick={() => setStockMode("bulk")}
+                >
+                  Bulk inventory
+                </button>
+                <button
+                  type="button"
+                  className={stockMode === "counter" ? "primary" : "outline"}
+                  onClick={() => setStockMode("counter")}
+                >
+                  Counter sale
+                </button>
+              </div>
+              {stockMode === "bulk" ? (
+                <Bulk
+                  key={revision}
+                  products={state.products}
+                  save={run}
+                  busy={busy}
+                  staff
+                  dirty={dirty}
+                />
+              ) : (() => {
+                const p = state.products.find((x) => x.id === saleSku);
+                if (!p)
+                  return state.products.slice(0, 40).map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className="outline wide"
+                      onClick={() => setSaleSku(item.id)}
+                    >
+                      {item.id} · {item.name}
+                    </button>
+                  ));
+                return (
+                  <form
+                    className="desk"
+                    onSubmit={form("counterSale", { id: p.id, version: p.version })}
+                  >
+                    <div className="entry">
+                      <strong>{p.id} · {p.name}</strong>
+                      <button type="button" className="outline" onClick={() => setSaleSku("")}>
+                        Change
+                      </button>
+                    </div>
+                    {p.fabric ? (
+                      <input type="hidden" name="variant" value="roll" />
+                    ) : (
+                      <label>
+                        Size
+                        <select name="variant" required>
+                          {p.options.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt} ({p.stock[opt] ?? 0})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label>
+                      {p.fabric ? "Metres sold" : "Quantity sold"}
+                      <input
+                        name="qty"
+                        type="number"
+                        required
+                        min={p.fabric ? "0.5" : "1"}
+                        step={p.fabric ? "0.5" : "1"}
+                        defaultValue={p.fabric ? "2" : "1"}
+                      />
+                    </label>
+                    <button className="primary wide" disabled={busy}>
+                      Record walk-in sale
+                    </button>
+                  </form>
+                );
+              })()}
+            </>
           ) : (
             <>
+              <div className="pair" style={{ gap: 6, flexWrap: "wrap" }}>
+                {["all", "delivery", "pickup"].map((f) => (
+                  <button
+                    type="button"
+                    key={f}
+                    className={orderFilter === f ? "primary" : "outline"}
+                    onClick={() => setOrderFilter(f)}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
               {!state.orders.length && <p>No open orders</p>}
-              {state.orders.map((o) => {
+              {state.orders
+                .filter(
+                  (o) =>
+                    orderFilter === "all" ||
+                    (orderFilter === "pickup" ? !!o.pickup : !o.pickup),
+                )
+                .map((o) => {
                 const next =
                   o.status === "packed"
                     ? "shipped"

@@ -49,6 +49,14 @@ export function StoreSettings({ item, run, busy, dirty }) {
   };
   function submit(event) {
     event.preventDefault();
+    if (
+      form.paused &&
+      !item.paused &&
+      !window.confirm(
+        "Pause checkout across the entire store? Shoppers will not be able to place orders.",
+      )
+    )
+      return;
     run("settings", {
       ...form,
       shipping: Number(form.shipping),
@@ -64,7 +72,7 @@ export function StoreSettings({ item, run, busy, dirty }) {
       {field("brand", "Shop name", 40, 0, true)}
       {field("location", "Shop location", 180)}
       {field("hours", hi ? "खुलने का समय" : "Opening hours", 120)}
-      {field("mapUrl", hi ? "Google Maps लिंक" : "Google Maps listing URL", 600)}
+      {field("mapUrl", hi ? "Google Maps लिंक" : "Google Maps listing URL (https://maps.app.goo.gl/...)", 600)}
       {field("phone", hi ? "दुकान का फ़ोन" : "Public shop phone", 24)}
       {field("supportEmail", hi ? "सहायता ईमेल" : "Support email", 180)}
       <fieldset>
@@ -101,6 +109,8 @@ export function StoreSettings({ item, run, busy, dirty }) {
       </fieldset>
       {field("contact", "Customer care contact", 180, 0, item.mode === "live")}
       {field("announcement", "Announcement", 100)}
+      <small>{(form.announcement || "").length}/100 · Empty hides the bar on live store.</small>
+      {field("hindiAnnouncement", "घोषणा (हिन्दी)", 100)}
       {field("story", "Our story", 2000, 4, true)}
       {field("whatsapp", "WhatsApp number (91 + 10 digits)", 12)}
       {field("hindiStory", "हमारी कहानी", 2000, 3)}
@@ -108,7 +118,7 @@ export function StoreSettings({ item, run, busy, dirty }) {
       <h3>Home page</h3>
       <p>
         Choose a landscape photo with the subject on the right. Check the crop
-        on your phone.
+        on your phone. Leave blank to display the clean gradient banner.
       </p>
       {form.banners.map((banner, i) => (
         <details key={i}>

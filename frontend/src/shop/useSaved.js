@@ -3,11 +3,11 @@ export const storageKey = (key, user) =>
   user ? "lkb:" + user + ":" + key : "lkb:guest:" + key;
 export function useSaved(key, user = null) {
   const storage = key === "compact-grid" ? key : storageKey(key, user);
-  const store = () =>
-    user || key === "compact-grid" ? localStorage : sessionStorage;
+  const store = () => localStorage;
   function read() {
     try {
-      const v = JSON.parse(store().getItem(storage) || "null");
+      const raw = store().getItem(storage) ?? (!user ? sessionStorage.getItem(storage) : null);
+      const v = JSON.parse(raw || "null");
       if (key === "compact-grid") return v === true;
       if (key === "last-order") return typeof v?.id === "string" ? v : {};
       if (Array.isArray(v))

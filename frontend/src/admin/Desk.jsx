@@ -2,6 +2,7 @@ import { hi } from "../shared/words.js";
 import { useState } from "react";
 import { money } from "../shared/money.js";
 import { date } from "./model.js";
+import { Scanner } from "./Inventory.jsx";
 const template =
   "id,name,type,color,price,weight,options,quantity\nTEST01,Sample shirt,garment,Blue,999,300,S|M|L,2|3|4\nTEST02,Sample roll,fabric,White,450,120,1|1.5|2,15";
 function splitCsvLine(line) {
@@ -78,6 +79,8 @@ export function Desk({
 }) {
   const [search, set] = useState(""),
     [segment, filter] = useState("all"),
+    [caseState, setCaseState] = useState("active"),
+    [custLimit, setCustLimit] = useState(25),
     [rows, preview] = useState([]),
     [csvError, setCsvError] = useState(""),
     [sku, pick] = useState("");
@@ -88,7 +91,7 @@ export function Desk({
     (e) => {
       e.preventDefault();
       const input = Object.fromEntries(new FormData(e.currentTarget));
-      for (const k of ["limit", "days", "threshold", "cost", "qty", "tax"])
+      for (const k of ["limit", "days", "returnDays", "threshold", "cost", "qty", "tax"])
         if (k in input) input[k] = Number(input[k]);
       if (action === "policy")
         input.pins = input.pins.split(/[,\s]+/).filter(Boolean);
@@ -115,11 +118,18 @@ export function Desk({
             ? "दुकान पर हुई बिक्री तुरंत स्टॉक से घटाएँ ताकि ऑनलाइन ओवरसेलिंग न हो।"
             : "Deduct walk-in counter sales immediately so online stock stays accurate and revenue appears in Reports."}
         </p>
+        <Scanner
+          scan={(code) => {
+            const match = products.find((p) => p.id === code.toUpperCase());
+            if (match) pick(match.id);
+            else set(code);
+          }}
+        />
         {field}
         {!saleSku ? (
           products
             .filter((p) => find(p.id, p.name, p.color))
-            .slice(0, 20)
+            .slice(0, 30)
             .map((p) => (
               <button
                 type="button"
@@ -191,19 +201,50 @@ export function Desk({
             </button>
           </form>
         )}
+        {!!(m.counterSales?.length) && (
+          <div className="desk">
+            <h3>{hi ? "हाल की काउंटर बिक्री" : "Recent counter sales"}</h3>
+            {m.counterSales.slice(0, 10).map((s) => (
+              <p key={s.id}>
+                {s.sku} · {s.variant === "roll" ? `${s.qty} m` : `${s.variant} × ${s.qty}`} ·{" "}
+                <b>{money(s.amount)}</b>
+                <small>{date(s.at)} · {s.actor}</small>
+              </p>
+            ))}
+          </div>
+        )}
       </>
     );
   }
-  if (title === "Requests")
+  if (title === "Requests") {
+    const visibleCases = m.cases.filter(
+      (c) =>
+        find(c.oid, c.kind, c.state, c.reason) &&
+        (caseState === "all" ||
+          (caseState === "active"
+            ? ["open", "approved"].includes(c.state)
+            : c.state === caseState)),
+    );
     return (
       <>
         {field}
-        {!m.cases.length && <p>No requests yet</p>}
-        {m.cases
-          .filter((c) => find(c.oid, c.kind, c.state, c.reason))
-          .map((c) => {
+        <div className="pair" style={{ flexWrap: "wrap", gap: 6 }}>
+          {["active", "open", "approved", "completed", "declined", "all"].map((st) => (
+            <button
+              type="button"
+              key={st}
+              className={caseState === st ? "primary" : "outline"}
+              aria-pressed={caseState === st}
+              onClick={() => setCaseState(st)}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+        {!visibleCases.length && <p>No requests yet</p>}
+        {visibleCases.map((c) => {
             const o = orders.find((o) => o.id === c.oid),
-              l = o?.lines[c.line],
+              l = o?.lines?.[c.line],
               codReturn = c.kind === "return" && o?.cod,
               payout = c.jobs?.find((j) => j.kind === "refund");
             return (
@@ -212,7 +253,8 @@ export function Desk({
                   {c.kind} · {c.state}
                 </strong>
                 <small>
-                  {date(c.at)} · {o?.name} · {money(o.total)}
+                  {date(c.at)} · {o?.name || "Order not loaded"}
+                  {o ? " · " + money(o.total) : ""}
                 </small>
                 <small>{c.oid}</small>
                 {l && (
@@ -223,13 +265,13 @@ export function Desk({
                 <p>{c.reason}</p>{" "}
                 {c.jobs?.map((j) => (
                   <p key={j.kind} style={{ overflowWrap: "anywhere" }}>
-                    {o.mode === "demo" ? "Preview · " : ""}
+                    {o?.mode === "demo" ? "Preview · " : ""}
                     {j.kind} · {j.state} {j.ref}
                   </p>
                 ))}
                 {c.state === "open" && c.kind !== "cancel" && (
                   <small>
-                    {o.mode === "demo"
+                    {o?.mode === "demo"
                       ? "Approval simulates reverse pickup."
                       : "Check pickup address before approval. Enabled pickup automation books the return."}
                   </small>
@@ -244,16 +286,21 @@ export function Desk({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
+                      const nextState = e.nativeEvent.submitter.value;
+                      if (
+                        nextState === "declined" &&
+                        !window.confirm("Decline this customer request?")
+                      )
+                        return;
                       save({
                         action:
-                          codReturn &&
-                          e.nativeEvent.submitter.value === "completed"
+                          codReturn && nextState === "completed"
                             ? "codRefund"
                             : "case",
                         inspected: e.currentTarget.elements.inspected?.checked,
                         reference: e.currentTarget.elements.reference?.value,
                         id: c.id,
-                        next: e.nativeEvent.submitter.value,
+                        next: nextState,
                         note: e.currentTarget.elements.note.value,
                       });
                     }}
@@ -267,6 +314,7 @@ export function Desk({
                       />
                     </label>
                     {c.state === "approved" &&
+                      o &&
                       o.mode !== "demo" &&
                       !o.cod &&
                       c.kind !== "exchange" &&
@@ -283,10 +331,10 @@ export function Desk({
                           ? hi
                             ? "सामान जाँचा · पूरी राशि वापस करें"
                             : "Received and inspected · authorize full COD refund"
-                          : o.mode !== "demo"
+                          : o?.mode !== "demo"
                             ? c.kind === "exchange"
                               ? "Received and inspected · enter new tracking in reply"
-                              : o.cod && c.kind === "return"
+                              : o?.cod && c.kind === "return"
                                 ? "Items inspected and cash refunded manually"
                                 : "Confirm stock can be restored and any shipment is cancelled"
                             : c.kind === "cancel"
@@ -296,7 +344,7 @@ export function Desk({
                     )}
                     <button
                       className="primary"
-                      disabled={busy || (!!payout && payout.state !== "review")}
+                      disabled={busy || !o || (!!payout && payout.state !== "review")}
                       value={c.state === "open" ? "approved" : "completed"}
                     >
                       {c.state === "open"
@@ -304,7 +352,7 @@ export function Desk({
                         : codReturn
                           ? payout
                             ? "Check payout"
-                            : o.mode === "demo"
+                            : o?.mode === "demo"
                               ? "Simulate COD refund"
                               : "Issue COD refund link"
                           : "Complete and adjust stock"}
@@ -335,7 +383,27 @@ export function Desk({
           })}
       </>
     );
-  if (title === "Customers")
+  }
+  if (title === "Customers") {
+    const filteredCustomers = m.customers
+      .map((c) => {
+        const history = orders.filter((o) => o.member === c.id);
+        const sales = history.filter(paid);
+        return { c, history, sales };
+      })
+      .filter(
+        ({ c, history, sales }) =>
+          find(
+            c.username,
+            c.name,
+            c.email,
+            c.phone,
+            c.note,
+            ...history.map((o) => o.phone),
+          ) &&
+          !(segment === "new" && sales.length) &&
+          !(segment === "repeat" && sales.length < 2),
+      );
     return (
       <>
         {field}
@@ -347,45 +415,47 @@ export function Desk({
             <option value="repeat">Repeat buyers</option>
           </select>
         </label>
-        {!m.customers.length && <p>No registered customers</p>}
-        {m.customers.map((c) => {
-          const history = orders.filter((o) => o.member === c.id),
-            sales = history.filter(paid);
-          if (
-            !find(
-              c.username,
-              c.email,
-              c.note,
-              ...history.map((o) => o.phone),
-            ) ||
-            (segment === "new" && sales.length) ||
-            (segment === "repeat" && sales.length < 2)
-          )
-            return null;
-          return (
-            <details className="desk" key={c.id}>
-              <summary>
-                {c.username} · {money(sales.reduce((s, o) => s + o.total, 0))}
-              </summary>
-              <small>{c.email}</small>
-              {history.map((o) => (
-                <p key={o.id}>
-                  {date(o.date)} · {o.status} · {money(o.total)}
-                  <small>{o.id}</small>
-                </p>
-              ))}
-              <form onSubmit={submit("note", { id: c.id })}>
-                <label>
-                  Private note
-                  <textarea name="note" maxLength={500} defaultValue={c.note} />
-                </label>
-                <button disabled={busy}>Save note</button>
-              </form>
-            </details>
-          );
-        })}
+        {!filteredCustomers.length && <p>No registered customers</p>}
+        {filteredCustomers.slice(0, custLimit).map(({ c, history, sales }) => (
+          <details className="desk" key={c.id}>
+            <summary>
+              {c.name || c.username} ·{" "}
+              {money(Math.round(sales.reduce((s, o) => s + o.total, 0) * 100) / 100)}
+              {" · "}{sales.length} {sales.length === 1 ? "order" : "orders"}
+            </summary>
+            <small>
+              {c.username}
+              {c.phone ? " · +91 " + c.phone + " ✓" : ""}
+              {c.email ? " · " + c.email + " ✓" : ""}
+              {typeof c.points === "number" ? " · " + c.points + " pts" : ""}
+            </small>
+            {history.map((o) => (
+              <p key={o.id}>
+                {date(o.date)} · {o.status} · {money(o.total)}
+                <small>{o.id}</small>
+              </p>
+            ))}
+            <form onSubmit={submit("note", { id: c.id })}>
+              <label>
+                Private note
+                <textarea name="note" maxLength={500} defaultValue={c.note} />
+              </label>
+              <button disabled={busy}>Save note</button>
+            </form>
+          </details>
+        ))}
+        {filteredCustomers.length > custLimit && (
+          <button
+            type="button"
+            className="outline wide"
+            onClick={() => setCustLimit((n) => n + 25)}
+          >
+            Show more ({filteredCustomers.length - custLimit})
+          </button>
+        )}
       </>
     );
+  }
   if (title === "Purchases")
     return (
       <>
@@ -455,6 +525,22 @@ export function Desk({
   if (title === "Stock history")
     return (
       <>
+        {!!m.demand?.length && (
+          <div className="desk">
+            <h3>{hi ? "स्टॉक की माँग (अलर्ट)" : "Back-in-stock demand"}</h3>
+            <small>
+              {hi
+                ? "जिन विकल्पों पर ग्राहकों ने अलर्ट लगाया है।"
+                : "Active customer watch requests by SKU and variant."}
+            </small>
+            {m.demand.map((d) => (
+              <p key={d.sku + ":" + d.variant}>
+                <strong>{d.sku}</strong> · {d.variant} — {d.count}{" "}
+                {d.count === 1 ? "customer" : "customers"}
+              </p>
+            ))}
+          </div>
+        )}
         {field}
         {!m.movements.length && <p>No adjustments yet</p>}
         {m.movements
@@ -503,21 +589,31 @@ export function Desk({
         {!rows ? (
           <p role="alert">{csvError || "Check CSV rows."}</p>
         ) : (
-          !!rows.length && (
-            <>
-              <button
-                disabled={busy}
-                onClick={() => save({ action: "import", rows })}
-              >
-                Import hidden drafts · {rows.length}
-              </button>
-              {rows.map((r, i) => (
-                <p key={i}>
-                  {r.id} · {r.name} · {money(r.price)}
-                </p>
-              ))}
-            </>
-          )
+          !!rows.length && (() => {
+            const existing = new Set(products.map((p) => p.id));
+            const dupes = rows.filter((r) => existing.has(r.id)).map((r) => r.id);
+            return (
+              <>
+                {dupes.length > 0 && (
+                  <p role="alert">
+                    Duplicate existing SKUs found: {dupes.join(", ")}. Remove or rename before importing.
+                  </p>
+                )}
+                <button
+                  disabled={busy || dupes.length > 0}
+                  onClick={() => save({ action: "import", rows })}
+                >
+                  Import hidden drafts · {rows.length}
+                </button>
+                {rows.map((r, i) => (
+                  <p key={i}>
+                    {r.id} · {r.name} · {money(r.price)}
+                    {existing.has(r.id) ? " (EXISTS)" : ""}
+                  </p>
+                ))}
+              </>
+            );
+          })()
         )}
       </>
     );
@@ -528,6 +624,7 @@ export function Desk({
           {[
             ["limit", "COD maximum ₹ · 0 disables"],
             ["days", "Estimated days · 0 hides"],
+            ["returnDays", "Return window (days · 0 manual)"],
             ["threshold", "Low stock threshold"],
             ["tax", "Included GST % · practice only"],
           ].map(([k, label]) => (
@@ -537,9 +634,10 @@ export function Desk({
                 name={k}
                 type="number"
                 min="0"
+                max={k === "returnDays" || k === "days" ? 90 : undefined}
                 step={k === "tax" ? 0.01 : 1}
                 required
-                defaultValue={rules[k]}
+                defaultValue={rules[k] ?? 0}
               />
             </label>
           ))}
@@ -710,6 +808,32 @@ export function Desk({
               Owner push devices · {m.health.ownerDevices} · Native push{" "}
               {m.health.nativePush ? "ON" : "OFF"}
             </p>
+            {m.health.integrations && (
+              <div className="desk">
+                <h3>{hi ? "इंटीग्रेशन स्थिति" : "Integrations status (read-only)"}</h3>
+                {[
+                  ["Razorpay", m.health.integrations.razorpay],
+                  ["Razorpay webhook", m.health.integrations.razorpayWebhook ? "on" : "off"],
+                  ["Shiprocket", m.health.integrations.shiprocket ? "on" : "off"],
+                  ["Resend email", m.health.integrations.resend ? "on" : "off"],
+                  ["Google OAuth", m.health.integrations.googleOAuth ? "on" : "off"],
+                  ["WhatsApp alerts", m.health.integrations.whatsappAlerts ? "on" : "off"],
+                  ["Phone OTP", m.health.integrations.phoneOtp],
+                  ["COD", m.health.integrations.cod ? "on" : "off"],
+                  ["Cart reminders", m.health.integrations.cartEmail ? "on" : "off"],
+                  ["Merchant XML", m.health.integrations.merchantFeed ? "on" : "off"],
+                  ["Owner MFA", m.health.integrations.ownerMfa ? "on" : "off"],
+                  ["VAPID subject", m.health.integrations.vapidSubject ? "on" : "off"],
+                ].map(([label, state]) => (
+                  <p key={label} className="entry" style={{ margin: "4px 0" }}>
+                    <span>{label}</span>
+                    <span className={"badge " + (state === "off" ? "warn" : "")}>
+                      {String(state).toUpperCase()}
+                    </span>
+                  </p>
+                ))}
+              </div>
+            )}
             {m.health.backupError && (
               <button
                 className="outline"

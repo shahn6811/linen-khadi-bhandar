@@ -1,9 +1,10 @@
-import { useRef } from "react";
+import { useRef, useEffect } from "react";
 import { productTitle } from "./Edit.jsx";
 import { Delivery } from "./Delivery.jsx";
 import { Fit } from "./Aftercare.jsx";
-import { ZoomIn, X, Copy } from "lucide-react";
+import { ZoomIn, X, Copy, Share2, ChevronLeft, ChevronRight } from "lucide-react";
 import { money } from "../shared/money.js";
+import { hi } from "../shared/words.js";
 import { units, options } from "./variants.js";
 import { Feedback } from "./Account.jsx";
 export function ProductDetails({
@@ -28,9 +29,37 @@ export function ProductDetails({
   quick,
   offline,
   setError,
+  onAuthRedirect,
 }) {
   const start = useRef(null);
   const gallery = p ? [p.image, ...(p.gallery || [])] : [];
+  useEffect(() => {
+    if (!zoom || gallery.length < 2) return;
+    const onKey = (e) => {
+      if (e.key === "ArrowRight")
+        setPhoto((v) => (v + 1) % gallery.length);
+      if (e.key === "ArrowLeft")
+        setPhoto((v) => (v - 1 + gallery.length) % gallery.length);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoom, gallery.length, setPhoto]);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2500);
+    return () => clearTimeout(t);
+  }, [copied, setCopied]);
+  const shareUrl = (() => {
+    try {
+      const u = new URL(location.href);
+      u.searchParams.set("product", p.id);
+      if (opt) u.searchParams.set("variant", opt);
+      return u.toString();
+    } catch {
+      return location.href;
+    }
+  })();
+  const linePrice = units(p, opt) * p.price;
 
   return (
     <div className="spread">
@@ -100,21 +129,26 @@ export function ProductDetails({
           </button>
         </div>
         <div className="bar">
-          {options(p).map((o) => (
-            <button
-              key={o}
-              disabled={!available(p, o)}
-              aria-pressed={o === opt}
-              className={o === opt ? "active" : ""}
-              onClick={() => setOption(o)}
-            >
-              {o}
-              {p.fabric ? " m" : ""}
-            </button>
-          ))}
+          {options(p).map((o) => {
+            const ok = available(p, o);
+            return (
+              <button
+                key={o}
+                disabled={!ok}
+                aria-label={`${o}${p.fabric ? " m" : ""}${ok ? "" : hi ? " · उपलब्ध नहीं" : " · sold out"}`}
+                aria-pressed={o === opt}
+                className={o === opt ? "active" : ""}
+                style={!ok ? { textDecoration: "line-through", opacity: 0.55 } : undefined}
+                onClick={() => setOption(o)}
+              >
+                {o}
+                {p.fabric ? " m" : ""}
+              </button>
+            );
+          })}
         </div>
         <small className="stockText">
-          {Math.max(0, remaining(p, opt))}{" "}
+          {Number(Math.max(0, remaining(p, opt)).toFixed(1))}{" "}
           {p.fabric ? "m left on roll" : "available in this size"}
         </small>
         <label className="checkpin">
@@ -163,18 +197,20 @@ export function ProductDetails({
             (config.whatsapp || "") +
             "?text=" +
             encodeURIComponent(
-              (document.documentElement.lang === "hi"
+              (hi
                 ? "इस उत्पाद के बारे में बताएं"
                 : "Please tell me about") +
                 " " +
-                p.name +
+                productTitle(p) +
                 " (" +
                 p.id +
                 ") " +
                 opt +
                 (p.fabric ? " m" : "") +
+                " · " +
+                money(linePrice) +
                 " " +
-                location.href,
+                shareUrl,
             )
           }
         >
@@ -203,25 +239,89 @@ export function ProductDetails({
               </details>
             ),
         )}
-        <Feedback {...{ p, account, show }} />
-        <button
-          className="copy"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(location.href);
-              setCopied(true);
-            } catch {
-              setError("Copy the link from the address bar.");
-            }
-          }}
-        >
-          <Copy size={15} /> {copied ? "Link copied" : "Copy product link"}
-        </button>
+        <Feedback {...{ p, account, show, onAuthRedirect }} />
+        <div className="pair">
+          <button
+            className="copy"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(shareUrl);
+                setCopied(true);
+              } catch {
+                try {
+                  const ta = document.createElement("textarea");
+                  ta.value = shareUrl;
+                  ta.style.position = "fixed";
+                  ta.style.opacity = "0";
+                  document.body.appendChild(ta);
+                  ta.select();
+                  const ok = document.execCommand("copy");
+                  ta.remove();
+                  if (!ok) throw Error();
+                  setCopied(true);
+                } catch {
+                  setError("Copy the link from the address bar.");
+                }
+              }
+            }}
+          >
+            <Copy size={15} /> {copied ? "Link copied" : "Copy product link"}
+          </button>
+          {typeof navigator.share === "function" && (
+            <button
+              type="button"
+              className="copy"
+              onClick={() =>
+                navigator
+                  .share({
+                    title: productTitle(p),
+                    text: `${productTitle(p)} · ${money(linePrice)}`,
+                    url: shareUrl,
+                  })
+                  .catch(() => {})
+              }
+            >
+              <Share2 size={15} /> {hi ? "साझा करें" : "Share"}
+            </button>
+          )}
+        </div>
       </div>
       {zoom && (
         <div className="lightbox" onClick={() => setZoom(false)}>
-          <img src={gallery[photo] || p.image} alt={p.name} />
-          <button aria-label="Close enlarged photo" autoFocus>
+          {gallery.length > 1 && (
+            <button
+              aria-label="Previous photo"
+              style={{ left: 16, right: "auto" }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPhoto((v) => (v - 1 + gallery.length) % gallery.length);
+              }}
+            >
+              <ChevronLeft />
+            </button>
+          )}
+          <img
+            src={gallery[photo] || p.image}
+            alt={productTitle(p)}
+            onClick={(e) => e.stopPropagation()}
+          />
+          {gallery.length > 1 && (
+            <button
+              aria-label="Next photo"
+              style={{ right: 64 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPhoto((v) => (v + 1) % gallery.length);
+              }}
+            >
+              <ChevronRight />
+            </button>
+          )}
+          <button
+            aria-label="Close enlarged photo"
+            autoFocus
+            onClick={() => setZoom(false)}
+          >
             <X />
           </button>
         </div>

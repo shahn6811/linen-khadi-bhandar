@@ -73,13 +73,31 @@ export async function gateway(id, total, link, brand) {
   const d = await res.json();
   validate(d, id, amount);
   if (link) {
-    if (
-      d.id !== link ||
-      (d.status === "paid" ? d.amount_paid !== amount : d.amount_paid !== 0)
-    )
+    if (d.id !== link) throw Error("Payment mismatch");
+    if (d.status === "partially_paid") return "partially_paid";
+    if (d.status === "paid" ? d.amount_paid !== amount : d.amount_paid !== 0)
       throw Error("Payment amount mismatch");
     return d.status;
   }
   if (new URL(d.short_url).protocol !== "https:") throw Error("Invalid link");
   return { id: d.id, url: d.short_url };
+}
+export async function cancelLink(id, total, link) {
+  const amount = Math.round(total * 100);
+  const res = await fetch(
+    "https://api.razorpay.com/v1/payment_links/" +
+      encodeURIComponent(link) +
+      "/cancel",
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+      headers: auth(),
+    },
+  );
+  if (!res.ok) throw Error("Payment cancellation unavailable");
+  const d = await res.json();
+  validate(d, id, amount);
+  if (d.id !== link) throw Error("Payment mismatch");
+  return d.status;
 }

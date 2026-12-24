@@ -1,5 +1,7 @@
 import { settings } from "./settings.mjs";
 import { storefrontProducts } from "./catalog.mjs";
+import { published } from "./members.mjs";
+import { db } from "../db.mjs";
 import { origin, mode } from "../config.mjs";
 const escape = (s) =>
   s
@@ -9,17 +11,28 @@ const escape = (s) =>
     .replaceAll(">", "&gt;");
 const url = (p) => origin + "/shop/?product=" + encodeURIComponent(p.id);
 export async function discovery(req, res) {
+  const pathname = new URL(req.url, origin || "http://localhost").pathname;
   if (
-    req.url === "/merchant.xml" &&
+    pathname === "/merchant.xml" &&
     mode === "live" &&
     process.env.ENABLE_MERCHANT === "yes" &&
     !(await settings()).paused
   ) {
+    const validPhotos = new Set(
+      (await db.prepare("SELECT id FROM photos WHERE length(image)>0").all()).map(
+        (r) => r.id,
+      ),
+    );
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
-    res.end(merchantFeed(await storefrontProducts(), (await settings()).brand));
+    res.end(
+      merchantFeed(
+        (await storefrontProducts()).filter((p) => validPhotos.has(p.image)),
+        (await settings()).brand,
+      ),
+    );
     return true;
   }
-  if (req.url === "/robots.txt") {
+  if (pathname === "/robots.txt") {
     res.setHeader("Content-Type", "text/plain");
     res.end(
       "User-agent: *\n" +
@@ -32,7 +45,7 @@ export async function discovery(req, res) {
     );
     return true;
   }
-  if (req.url === "/sitemap.xml" && mode === "live") {
+  if (pathname === "/sitemap.xml" && mode === "live") {
     res.setHeader("Content-Type", "application/xml");
     res.end(
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
@@ -45,16 +58,36 @@ export async function discovery(req, res) {
   }
 }
 export async function metadata(bytes, request, res) {
-  if (mode !== "live") return bytes;
-  const parsed = new URL(request, origin);
+  if (mode === "demo") return bytes;
+  const parsed = new URL(request, origin || "http://localhost");
   const store = await settings();
   const brand = store.brand || "Linen Khadi Bhandar";
-  if (!request.includes("product=")) {
+  const hasProduct = parsed.searchParams.has("product");
+  if (mode !== "live") {
+    if (!hasProduct) return bytes;
+    const sku = parsed.searchParams.get("product");
+    const found = (await storefrontProducts()).some((v) => v.id === sku);
+    if (!found && res) {
+      res.statusCode = 404;
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      return Buffer.from(
+        bytes
+          .toString()
+          .replace(
+            /<title>.*?<\/title>/,
+            () => `<title>Product not found | ${escape(brand)}</title>`,
+          ),
+      );
+    }
+    return bytes;
+  }
+  if (!hasProduct) {
     const org = {
       "@context": "https://schema.org",
       "@type": "ClothingStore",
       name: brand,
       url: origin + "/shop/",
+      image: origin + "/shop512.png",
       ...(store.location ? { address: store.location } : {}),
       ...(store.phone ? { telephone: store.phone } : {}),
     };
@@ -63,6 +96,7 @@ export async function metadata(bytes, request, res) {
       `<meta property="og:type" content="website">`,
       `<meta property="og:title" content="${escape(brand)}">`,
       `<meta property="og:description" content="${escape((store.story || "Linen & khadi fabrics and ready-made garments.").slice(0, 180))}">`,
+      `<meta property="og:image" content="${escape(origin + "/shop512.png")}">`,
       `<meta property="og:url" content="${escape(origin + "/shop/")}">`,
       `<meta name="twitter:card" content="summary_large_image">`,
       `<script type="application/ld+json">${JSON.stringify(org).replaceAll("<", "\\u003c")}</script>`,
@@ -95,6 +129,7 @@ export async function metadata(bytes, request, res) {
   );
   const price = p.price * (p.fabric ? Number(selected || p.options[0]) : 1);
   const canonicalUrl = url(p);
+  const approved = (await published()).get(p.id) || [];
   const json = [
     {
       "@context": "https://schema.org",
@@ -110,6 +145,29 @@ export async function metadata(bytes, request, res) {
         priceCurrency: "INR",
         availability: "https://schema.org/" + (available ? "InStock" : "OutOfStock"),
       },
+      ...(approved.length
+        ? {
+            aggregateRating: {
+              "@type": "AggregateRating",
+              ratingValue: Number(
+                (
+                  approved.reduce((s, r) => s + r.stars, 0) / approved.length
+                ).toFixed(1),
+              ),
+              reviewCount: approved.length,
+            },
+            review: approved.slice(0, 5).map((r) => ({
+              "@type": "Review",
+              reviewRating: {
+                "@type": "Rating",
+                ratingValue: r.stars,
+                bestRating: 5,
+              },
+              reviewBody: r.body,
+              datePublished: String(r.at || "").slice(0, 10),
+            })),
+          }
+        : {}),
     },
     {
       "@context": "https://schema.org",
