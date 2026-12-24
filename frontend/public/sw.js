@@ -1,7 +1,13 @@
 const cacheName = "lkb-offline-v1";
 self.addEventListener("install", (e) =>
-  e.waitUntil(caches.open(cacheName).then((c) => c.add("/offline.html"))),
+  e.waitUntil(
+    caches
+      .open(cacheName)
+      .then((c) => c.add("/offline.html"))
+      .then(() => self.skipWaiting()),
+  ),
 );
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
   const r = e.request;
   if (
@@ -11,11 +17,14 @@ self.addEventListener("fetch", (e) => {
   )
     e.respondWith(fetch(r).catch(() => caches.match("/offline.html")));
 });
-
-self.addEventListener("install", (e) => e.waitUntil(self.skipWaiting()));
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("push", (e) => {
-  const { event, lang } = e.data.json(),
+  let payload = {};
+  try {
+    payload = e.data ? e.data.json() : {};
+  } catch {
+    payload = {};
+  }
+  const { event, lang } = payload,
     owner = ["order", "cod", "low"].includes(event),
     hi = lang === "hi";
   const title =

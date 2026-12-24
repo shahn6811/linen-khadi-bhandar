@@ -37,8 +37,8 @@ export function Editor({ item, template, run, busy, quick, dirty }) {
       const encoded = await prepareImage(file);
       if (extra) change({ gallery: [...(p.gallery || []), encoded] });
       else change({ photo: encoded.split(",")[1] });
-    } catch {
-      err("Choose a JPG, PNG or WebP up to 20 MB.");
+    } catch (e) {
+      err(e?.message || "Choose a JPG, PNG or WebP up to 20 MB.");
     } finally {
       read(false);
     }

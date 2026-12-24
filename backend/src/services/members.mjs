@@ -446,11 +446,25 @@ export async function memberData(user, input) {
     reviews: await db
       .prepare("SELECT sku,stars,body,status,at FROM reviews WHERE member=?")
       .all(uid),
-    orders: await Promise.all((await db
-      .prepare(
-        "SELECT * FROM orders WHERE json_extract(details,'$.member')=? ORDER BY rowid DESC",
-      )
-      .all(uid)).map(async (r) => {
+    orders: await (async () => {
+      const orderRows = await db
+        .prepare(
+          "SELECT * FROM orders WHERE json_extract(details,'$.member')=? ORDER BY rowid DESC",
+        )
+        .all(uid);
+      const casesByOrder = new Map();
+      if (orderRows.length) {
+        const allCases = await db
+          .prepare(
+            "SELECT oid,kind,state,note,size,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='pickup') pickup,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='refund') payout FROM cases WHERE oid IN (SELECT id FROM orders WHERE json_extract(details,'$.member')=?) ORDER BY rowid DESC",
+          )
+          .all(uid);
+        for (const { oid, ...c } of allCases) {
+          if (!casesByOrder.has(oid)) casesByOrder.set(oid, []);
+          casesByOrder.get(oid).push(c);
+        }
+      }
+      return orderRows.map((r) => {
         const {
           date,
           total,
@@ -474,11 +488,7 @@ export async function memberData(user, input) {
           brand,
           pickup: !!pickup,
           note: note || "",
-          cases: await db
-            .prepare(
-              "SELECT kind,state,note,size,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='pickup') pickup,(SELECT state FROM service_jobs WHERE cid=cases.id AND kind='refund') payout FROM cases WHERE oid=? ORDER BY rowid DESC",
-            )
-            .all(r.id),
+          cases: casesByOrder.get(r.id) || [],
           status: r.status,
           date,
           total,
@@ -494,7 +504,8 @@ export async function memberData(user, input) {
             }),
           ),
         };
-      })),
+      });
+    })(),
   };
 }
 export async function published() {

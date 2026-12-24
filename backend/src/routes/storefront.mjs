@@ -1,5 +1,31 @@
 import { courierEstimate } from "../integrations/providers.mjs";
 const quotes = new Map();
+const rateBuckets = new Map();
+function allowRate(req, res, bucket, max, windowMs = 60000) {
+  const ip =
+    String(req.headers["x-forwarded-for"] || "")
+      .split(",")[0]
+      .trim() ||
+    req.socket?.remoteAddress ||
+    "local";
+  const key = bucket + ":" + ip;
+  const now = Date.now();
+  if (rateBuckets.size > 2000) {
+    for (const [k, v] of rateBuckets) if (v.until <= now) rateBuckets.delete(k);
+  }
+  const cur = rateBuckets.get(key);
+  if (!cur || cur.until <= now) {
+    rateBuckets.set(key, { count: 1, until: now + windowMs });
+    return true;
+  }
+  if (cur.count >= max) {
+    res.statusCode = 429;
+    res.setHeader("Retry-After", String(Math.ceil((cur.until - now) / 1000)));
+    return false;
+  }
+  cur.count++;
+  return true;
+}
 import { google } from "../services/google.mjs";
 import { emailAccess, phoneAccess } from "../services/recovery.mjs";
 import { signCustomer, signCustomerByPhone } from "../services/members.mjs";
@@ -94,6 +120,8 @@ export async function storefront(req, res, send) {
     return send({ settings: await customerSettings(products), products });
   }
   if (req.url.startsWith("/api/status/")) {
+    if (!allowRate(req, res, "status", 60))
+      return send({ error: "Too many requests. Please wait a moment and try again." });
     const row = await lookup(req.url.slice(12));
     check(row);
     const d = JSON.parse(row.details);
@@ -151,11 +179,20 @@ export async function storefront(req, res, send) {
     ["/api/member", "/api/coupon", "/api/orders", "/api/orders/cancel-pending"].includes(req.url)
   ) {
     check(req.headers["content-type"] === "application/json");
+    const limitKey = req.url === "/api/coupon" ? "coupon" : req.url === "/api/orders" ? "orders" : req.url === "/api/orders/cancel-pending" ? "cancel" : null;
+    if (limitKey && !allowRate(req, res, limitKey, limitKey === "coupon" ? 30 : 20))
+      return send({ error: "Too many requests. Please wait a moment and try again." });
+    const maxBytes = req.url === "/api/member" ? 4050000 : 16000;
+    const declared = Number(req.headers["content-length"] || 0);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      res.statusCode = 413;
+      return send({ error: "Request payload is too large." });
+    }
     let raw = "";
     req.setEncoding("utf8");
     for await (const chunk of req) {
       raw += chunk;
-      check(raw.length <= (req.url === "/api/member" ? 4050000 : 16000));
+      check(raw.length <= maxBytes);
     }
     check(
       req.headers.origin ===

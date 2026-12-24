@@ -30,6 +30,8 @@ export function Bag({
   setPin,
   pickup,
   setPickup,
+  note,
+  setNote,
   removeLost,
   offline,
   changed,
@@ -316,6 +318,8 @@ export function Bag({
                   type="text"
                   name="note"
                   maxLength={200}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
                   placeholder={
                     hi
                       ? "जैसे: 2.5 मीटर के 2 टुकड़े"

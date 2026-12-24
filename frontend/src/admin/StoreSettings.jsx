@@ -26,8 +26,8 @@ export function StoreSettings({ item, run, busy, dirty }) {
     setError("");
     try {
       update(i, { image: await prepareImage(file) });
-    } catch {
-      setError("Choose a JPG, PNG or WebP file under 20 MB.");
+    } catch (e) {
+      setError(e?.message || "Choose a JPG, PNG or WebP file under 20 MB.");
     } finally {
       setReading(false);
     }

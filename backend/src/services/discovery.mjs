@@ -44,49 +44,98 @@ export async function discovery(req, res) {
     return true;
   }
 }
-export async function metadata(bytes, request) {
-  if (mode !== "live" || !request.includes("product=")) return bytes;
-  const sku = new URL(request, origin).searchParams.get("product");
+export async function metadata(bytes, request, res) {
+  if (mode !== "live") return bytes;
+  const parsed = new URL(request, origin);
+  const store = await settings();
+  const brand = store.brand || "Linen Khadi Bhandar";
+  if (!request.includes("product=")) {
+    const org = {
+      "@context": "https://schema.org",
+      "@type": "ClothingStore",
+      name: brand,
+      url: origin + "/shop/",
+      ...(store.location ? { address: store.location } : {}),
+      ...(store.phone ? { telephone: store.phone } : {}),
+    };
+    const meta = [
+      `<link rel="canonical" href="${escape(origin + "/shop/")}">`,
+      `<meta property="og:type" content="website">`,
+      `<meta property="og:title" content="${escape(brand)}">`,
+      `<meta property="og:description" content="${escape((store.story || "Linen & khadi fabrics and ready-made garments.").slice(0, 180))}">`,
+      `<meta property="og:url" content="${escape(origin + "/shop/")}">`,
+      `<meta name="twitter:card" content="summary_large_image">`,
+      `<script type="application/ld+json">${JSON.stringify(org).replaceAll("<", "\\u003c")}</script>`,
+    ].join("");
+    return Buffer.from(
+      bytes
+        .toString()
+        .replace(/<title>.*?<\/title>/, () => `<title>${escape(brand)}</title>`)
+        .replace("</head>", () => meta + "</head>"),
+    );
+  }
+  const sku = parsed.searchParams.get("product");
   const p = (await storefrontProducts()).find((v) => v.id === sku);
-  if (!p) return bytes;
-  const variant = new URL(request, origin).searchParams.get("variant");
+  if (!p) {
+    if (res) {
+      res.statusCode = 404;
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
+    return Buffer.from(
+      bytes
+        .toString()
+        .replace(/<title>.*?<\/title>/, () => `<title>Product not found | ${escape(brand)}</title>`)
+        .replace("</head>", () => `<meta name="robots" content="noindex"></head>`),
+    );
+  }
+  const variant = parsed.searchParams.get("variant");
   const selected = p.options.includes(variant) ? variant : null;
   const available = (selected ? [selected] : p.options).some((v) =>
     p.fabric ? p.stock.roll >= Number(v) : p.stock[v] > 0,
   );
-  const json = {
-    "@context": "https://schema.org",
-    "@type": "Product",
-    name: p.name,
-    sku: p.id,
-    description: p.description || p.name,
-    image: origin + p.image,
-    offers: {
-      "@type": "Offer",
-      url:
-        url(p) + (selected ? "&variant=" + encodeURIComponent(selected) : ""),
-      price: p.price * (p.fabric ? Number(selected || p.options[0]) : 1),
-      priceCurrency: "INR",
-      availability:
-        "https://schema.org/" + (available ? "InStock" : "OutOfStock"),
+  const price = p.price * (p.fabric ? Number(selected || p.options[0]) : 1);
+  const canonicalUrl = url(p);
+  const json = [
+    {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: p.name,
+      sku: p.id,
+      description: p.description || p.name,
+      image: origin + p.image,
+      offers: {
+        "@type": "Offer",
+        url: canonicalUrl + (selected ? "&variant=" + encodeURIComponent(selected) : ""),
+        price,
+        priceCurrency: "INR",
+        availability: "https://schema.org/" + (available ? "InStock" : "OutOfStock"),
+      },
     },
-  };
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: brand, item: origin + "/shop/" },
+        { "@type": "ListItem", position: 2, name: p.fabric ? "Fabrics" : "Ready-made", item: origin + "/shop/?collection=" + (p.fabric ? 1 : 2) },
+        { "@type": "ListItem", position: 3, name: p.name, item: canonicalUrl },
+      ],
+    },
+  ];
+  const tags = [
+    `<link rel="canonical" href="${escape(canonicalUrl)}">`,
+    `<meta property="og:type" content="product">`,
+    `<meta property="og:title" content="${escape(p.name + " | " + brand)}">`,
+    `<meta property="og:description" content="${escape((p.description || p.name).slice(0, 180))}">`,
+    `<meta property="og:image" content="${escape(origin + p.image)}">`,
+    `<meta property="og:url" content="${escape(canonicalUrl)}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
+    `<script type="application/ld+json">${JSON.stringify(json).replaceAll("<", "\\u003c")}</script>`,
+  ].join("");
   return Buffer.from(
     bytes
       .toString()
-      .replace(
-        /<title>.*?<\/title>/,
-        () => "<title>" + escape(p.name) + "</title>",
-      )
-      .replace(
-        "</head>",
-        () =>
-          '<link rel="canonical" href="' +
-          escape(url(p)) +
-          '"><script type="application/ld+json">' +
-          JSON.stringify(json).replaceAll("<", "\\u003c") +
-          "</script></head>",
-      ),
+      .replace(/<title>.*?<\/title>/, () => `<title>${escape(p.name + " | " + brand)}</title>`)
+      .replace("</head>", () => tags + "</head>"),
   );
 }
 

@@ -20,6 +20,7 @@ import { download } from "./download.js";
 import { Settings } from "lucide-react";
 import { useDialog } from "../shared/dialog.jsx";
 import React, { useState, useEffect } from "react";
+import { ErrorBoundary } from "../shared/ErrorBoundary.jsx";
 import { createRoot } from "react-dom/client";
 import {
   Package,
@@ -52,6 +53,7 @@ function App() {
     [filter, setFilter] = useState("All"),
     [q, setQuery] = useState(""),
     [modal, setModal] = useState(null),
+    [visibleCount, setVisibleCount] = useState(25),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
@@ -226,6 +228,7 @@ function App() {
     setTab(t);
     setFilter(f);
     setQuery("");
+    setVisibleCount(25);
     setNotice("");
   }
   function open(m) {
@@ -585,7 +588,7 @@ function App() {
               <span key={i}>{v}</span>
             ))}
           </div>
-          {list.map((p) =>
+          {list.slice(0, visibleCount).map((p) =>
             shop ? (
               <button
                 className="record"
@@ -642,6 +645,26 @@ function App() {
                 <ChevronRight />
               </button>
             ),
+          )}
+          {list.length > visibleCount && (
+            <button
+              className="outline wide"
+              onClick={() => setVisibleCount((n) => n + 25)}
+            >
+              Show more ({list.length - visibleCount} remaining)
+            </button>
+          )}
+          {(filter !== "All" || q) && (
+            <button
+              className="outline"
+              onClick={() => {
+                setFilter("All");
+                setQuery("");
+                setVisibleCount(25);
+              }}
+            >
+              Clear filters
+            </button>
           )}
           {!list.length && (
             <p className="empty">
@@ -792,4 +815,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+);

@@ -77,13 +77,19 @@ export async function request(uid, input) {
 export const metrics = { requests: 0, failures: 0, latest: null };
 export async function operations() {
   const cases = await db.prepare("SELECT * FROM cases ORDER BY rowid DESC").all();
-  const caseRows = [];
-  for (const c of cases) {
-    caseRows.push({
-      ...c,
-      jobs: await db.prepare("SELECT kind,state,ref FROM service_jobs WHERE cid=?").all(c.id),
-    });
+  const jobsByCase = new Map();
+  if (cases.length) {
+    for (const j of await db
+      .prepare("SELECT cid,kind,state,ref FROM service_jobs")
+      .all()) {
+      if (!jobsByCase.has(j.cid)) jobsByCase.set(j.cid, []);
+      jobsByCase.get(j.cid).push({ kind: j.kind, state: j.state, ref: j.ref });
+    }
   }
+  const caseRows = cases.map((c) => ({
+    ...c,
+    jobs: jobsByCase.get(c.id) || [],
+  }));
   const health = {
     backupError: !!(await db.prepare("SELECT 1 FROM runtime WHERE key='backupError'").get()),
     pushFailed: (await db.prepare("SELECT count(*) n FROM push_jobs WHERE attempts>=5").get()).n,

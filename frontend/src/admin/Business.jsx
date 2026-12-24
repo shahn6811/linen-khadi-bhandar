@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 const features = [
+  ["Counter sale", PackageCheck],
   ["Bulk inventory", Package],
   ["Coupons", TicketPercent],
   ["Reviews", Star],

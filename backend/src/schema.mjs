@@ -72,4 +72,13 @@ CREATE TRIGGER IF NOT EXISTS verify_cod AFTER UPDATE OF status ON orders WHEN NE
     for (const event of ["INSERT", "DELETE", "UPDATE"])
       await db.exec(`CREATE TRIGGER IF NOT EXISTS refresh_${table}_${event} AFTER ${event} ON ${table}
       BEGIN UPDATE changes SET revision=revision+1 WHERE id=1; END;`);
+
+  // Performance indexes for common filters, lookups, and background jobs (additive only).
+  await db.exec(`CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS orders_phone ON orders(json_extract(details,'$.phone'));
+CREATE INDEX IF NOT EXISTS emails_pending ON emails(sent,attempts);
+CREATE INDEX IF NOT EXISTS reviews_status_at ON reviews(status,at);
+CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
+CREATE INDEX IF NOT EXISTS sessions_kind_uid ON sessions(kind,uid);
+CREATE INDEX IF NOT EXISTS counter_sales_day ON counter_sales(day);`);
 }

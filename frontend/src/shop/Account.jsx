@@ -7,14 +7,34 @@ import { money } from "../shared/money.js";
 import { hi } from "../shared/words.js";
 import { notify, Permission } from "../shared/Alerts.jsx";
 export async function post(url, data) {
-  const r = await fetch("/api/" + url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
-  const result = await r.json();
-  if (!r.ok) throw Error(result.error || "Please retry.");
-  return result;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const r = await fetch("/api/" + url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      signal: controller.signal,
+    });
+    const reqId = r.headers.get("x-request-id");
+    const ref = reqId ? ` (ref: ${reqId.slice(0, 8)})` : "";
+    if (r.status === 401) throw Error("Sign in again.");
+    const result = await r.json().catch(() => {
+      throw Error(`Store unavailable (HTTP ${r.status})${ref}. Please retry.`);
+    });
+    if (!r.ok)
+      throw Error(
+        (result.error || `Request failed (HTTP ${r.status})`) +
+          (r.status >= 500 ? ref : ""),
+      );
+    return result;
+  } catch (e) {
+    if (controller.signal.aborted)
+      throw Error("Request timed out. Please retry in a moment.");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const fields = ["name", "phone", "address", "city", "state", "pin", "email"];
 const labels = [

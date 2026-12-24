@@ -4,24 +4,66 @@ import { money } from "../shared/money.js";
 import { date } from "./model.js";
 const template =
   "id,name,type,color,price,weight,options,quantity\nTEST01,Sample shirt,garment,Blue,999,300,S|M|L,2|3|4\nTEST02,Sample roll,fabric,White,450,120,1|1.5|2,15";
+function splitCsvLine(line) {
+  const out = [];
+  let cur = "",
+    quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (quoted) throw Error("Unclosed quote in CSV row.");
+  out.push(cur.trim());
+  return out;
+}
 function parse(csv) {
-  const [header, ...lines] = csv.trim().split(/\r?\n/);
+  const cleaned = csv.replace(/^\uFEFF/, "").trim();
+  const [header, ...lines] = cleaned.split(/\r?\n/).filter((l) => l.trim());
   if (header !== template.split("\n")[0] || !lines.length || lines.length > 100)
-    throw Error();
-  return lines.map((line) => {
-    const fields = line.split(",").map((x) => x.trim());
-    if (fields.length !== 8 || fields.some((x) => !x || x.includes('"')))
-      throw Error();
+    throw Error("Check header row and keep between 1 and 100 data rows.");
+  return lines.map((line, idx) => {
+    const fields = splitCsvLine(line);
+    if (fields.length !== 8 || fields.some((x) => !x))
+      throw Error(`Row ${idx + 2}: expected 8 non-empty columns.`);
     const [id, name, type, color, price, weight, options, qty] = fields;
+    const pNum = Number(price),
+      wNum = Number(weight),
+      opts = options.split("|").map((x) => x.trim()).filter(Boolean),
+      quantity = qty.split("|").map((x) => (x.trim() ? Number(x) : NaN));
+    if (
+      !["fabric", "garment"].includes(type) ||
+      !Number.isInteger(pNum) ||
+      pNum <= 0 ||
+      !Number.isInteger(wNum) ||
+      wNum < 0 ||
+      !opts.length ||
+      quantity.length !== (type === "fabric" ? 1 : opts.length) ||
+      quantity.some(
+        (n) => !Number.isFinite(n) || n < 0 || !Number.isInteger(n * (type === "fabric" ? 2 : 1)),
+      )
+    )
+      throw Error(
+        `Row ${idx + 2}: check type (fabric/garment), whole-rupee price, weight, options and stock increments.`,
+      );
     return {
       id,
       name,
       type,
       color,
-      price: Number(price),
-      weight: Number(weight),
-      options: options.split("|"),
-      quantity: qty.split("|").map((x) => (x ? Number(x) : NaN)),
+      price: pNum,
+      weight: wNum,
+      options: opts,
+      quantity,
     };
   });
 }
@@ -37,6 +79,7 @@ export function Desk({
   const [search, set] = useState(""),
     [segment, filter] = useState("all"),
     [rows, preview] = useState([]),
+    [csvError, setCsvError] = useState(""),
     [sku, pick] = useState("");
   const selected = products.find((p) => p.id === sku),
     rules = m.policy;
@@ -63,6 +106,94 @@ export function Desk({
       />
     </label>
   );
+  if (title === "Counter sale") {
+    const saleSku = selected;
+    return (
+      <>
+        <p>
+          {hi
+            ? "दुकान पर हुई बिक्री तुरंत स्टॉक से घटाएँ ताकि ऑनलाइन ओवरसेलिंग न हो।"
+            : "Deduct walk-in counter sales immediately so online stock stays accurate and revenue appears in Reports."}
+        </p>
+        {field}
+        {!saleSku ? (
+          products
+            .filter((p) => find(p.id, p.name, p.color))
+            .slice(0, 20)
+            .map((p) => (
+              <button
+                type="button"
+                key={p.id}
+                className="outline wide"
+                onClick={() => pick(p.id)}
+              >
+                {p.id} · {p.name} (
+                {p.fabric
+                  ? (p.stock.roll ?? 0) + " m"
+                  : p.options.reduce((a, k) => a + (p.stock[k] ?? 0), 0) +
+                    " pcs"}
+                )
+              </button>
+            ))
+        ) : (
+          <form
+            className="desk"
+            onSubmit={submit("counterSale", {
+              id: saleSku.id,
+              version: saleSku.version,
+            })}
+          >
+            <div className="entry">
+              <strong>
+                {saleSku.id} · {saleSku.name}
+              </strong>
+              <button
+                type="button"
+                className="outline"
+                onClick={() => pick("")}
+              >
+                Change
+              </button>
+            </div>
+            <p>
+              {money(saleSku.price)}
+              {saleSku.fabric ? " / metre" : ""}
+            </p>
+            {saleSku.fabric ? (
+              <input type="hidden" name="variant" value="roll" />
+            ) : (
+              <label>
+                Size
+                <select name="variant" required>
+                  {saleSku.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt} ({saleSku.stock[opt] ?? 0} in stock)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              {saleSku.fabric
+                ? `Sold length in metres (${saleSku.stock.roll ?? 0} m on roll)`
+                : "Sold quantity (pcs)"}
+              <input
+                name="qty"
+                type="number"
+                required
+                min={saleSku.fabric ? "0.5" : "1"}
+                step={saleSku.fabric ? "0.5" : "1"}
+                defaultValue={saleSku.fabric ? "2" : "1"}
+              />
+            </label>
+            <button className="primary wide" disabled={busy}>
+              Record walk-in sale
+            </button>
+          </form>
+        )}
+      </>
+    );
+  }
   if (title === "Requests")
     return (
       <>
@@ -340,8 +471,8 @@ export function Desk({
     return (
       <>
         <p>
-          Use UTF-8 CSV with up to 100 new products. Avoid commas in names. Add
-          photos before publishing.
+          Use UTF-8 CSV with up to 100 new products. Quoted commas are
+          supported. Add photos before publishing.
         </p>
         <a
           download="products.csv"
@@ -356,18 +487,21 @@ export function Desk({
             accept=".csv"
             onChange={async (e) => {
               const f = e.target.files[0];
+              if (!f) return;
               preview([]);
+              setCsvError("");
               try {
-                if (f.size > 150000) throw Error();
+                if (f.size > 150000) throw Error("Choose a CSV under 150 KB.");
                 preview(parse(await f.text()));
-              } catch {
+              } catch (err) {
                 preview(null);
+                setCsvError(err?.message || "Check CSV rows.");
               }
             }}
           />
         </label>
         {!rows ? (
-          <p role="alert">Check CSV rows.</p>
+          <p role="alert">{csvError || "Check CSV rows."}</p>
         ) : (
           !!rows.length && (
             <>
@@ -538,7 +672,31 @@ export function Desk({
         <p>Retrying · {m.jobs.retrying}</p>
         {m.health && (
           <div className="desk">
-            <h3>{hi ? "हेल्थ जाँच (/health)" : "Health checks (/health)"}</h3>
+            <h3>
+              {hi ? "हेल्थ जाँच (/health)" : "Health checks (/health)"} ·{" "}
+              <span
+                className={
+                  "badge " +
+                  (m.health.backupError ||
+                  m.health.pushFailed > 0 ||
+                  m.health.emailFailed > 0 ||
+                  m.health.refundStuck > 0 ||
+                  m.health.shipmentReview > 0 ||
+                  m.health.stalePending > 0
+                    ? "warn"
+                    : "")
+                }
+              >
+                {m.health.backupError ||
+                m.health.pushFailed > 0 ||
+                m.health.emailFailed > 0 ||
+                m.health.refundStuck > 0 ||
+                m.health.shipmentReview > 0 ||
+                m.health.stalePending > 0
+                  ? "Action needed"
+                  : "Healthy"}
+              </span>
+            </h3>
             <p>
               Backup warning ·{" "}
               {m.health.backupError ? "YES (causes 503)" : "OK"}

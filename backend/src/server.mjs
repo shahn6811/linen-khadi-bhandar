@@ -78,6 +78,7 @@ else if (action === "stock") {
   files.set("/admin/", "admin.html");
   await startAutomation();
   files.set("/admin", "admin.html");
+  const timers = [];
   if (online) {
     await db.exec(
       "UPDATE messages SET delivery='review' WHERE delivery='sending'",
@@ -90,7 +91,7 @@ else if (action === "stock") {
         console.error("Reconciliation failed"),
       );
     tick();
-    setInterval(tick, 30000).unref();
+    timers.push(setInterval(tick, 30000).unref());
   }
 
   const server = createServer(
@@ -98,18 +99,23 @@ else if (action === "stock") {
     async (req, res) => {
       metrics.requests++;
       const requestId = randomUUID();
+      const started = Date.now();
       res.setHeader("x-request-id", requestId);
       res.once("finish", () => {
-        if (res.statusCode >= 500) {
-          metrics.failures++;
-          metrics.latest = new Date().toISOString();
+        const durationMs = Date.now() - started;
+        if (res.statusCode >= 500 || durationMs >= 2000) {
+          if (res.statusCode >= 500) {
+            metrics.failures++;
+            metrics.latest = new Date().toISOString();
+          }
           console.error(
             JSON.stringify({
-              level: "error",
+              level: res.statusCode >= 500 ? "error" : "warn",
               requestId,
               method: req.method,
               path: req.url.split("?")[0],
               status: res.statusCode,
+              durationMs,
             }),
           );
         }
@@ -134,7 +140,18 @@ else if (action === "stock") {
         req.url.startsWith("/admin")
       )
         res.setHeader("X-Robots-Tag", "noindex, nofollow");
-      const send = (data) => res.end(JSON.stringify(data));
+      const send = (data) => {
+        const json = JSON.stringify(data);
+        if (
+          json.length >= 1024 &&
+          /\bgzip\b/.test(req.headers["accept-encoding"] || "")
+        ) {
+          res.setHeader("Content-Encoding", "gzip");
+          res.setHeader("Vary", "Accept-Encoding");
+          return res.end(gzipSync(json));
+        }
+        return res.end(json);
+      };
       try {
         if (!["GET", "HEAD", "POST"].includes(req.method)) {
           res.statusCode = 405;
@@ -178,6 +195,11 @@ else if (action === "stock") {
         if (await discovery(req, res)) return;
         if (req.url.startsWith("/api/admin/"))
           return await admin(req, res, send);
+        if (req.url === "/ready" && req.method === "GET") {
+          const ok = (await db.prepare("SELECT 1 AS ok").get())?.ok === 1;
+          res.statusCode = ok ? 200 : 503;
+          return send({ ok });
+        }
         if (
           req.url === "/health" ||
           ["/api/", "/webhooks/", "/photos/"].some((prefix) =>
@@ -210,8 +232,12 @@ else if (action === "stock") {
         }
         const bytes =
           f === "index.html"
-            ? await metadata(assets.get(key), req.url)
+            ? await metadata(assets.get(key), req.url, res)
             : assets.get(key);
+        if (/\.(woff2|svg|png|webmanifest)$/.test(f))
+          res.setHeader("Cache-Control", "public, max-age=86400");
+        else if (/\.(css|js)$/.test(f))
+          res.setHeader("Cache-Control", "public, max-age=300");
         if (compress) res.setHeader("Content-Encoding", "gzip");
         res.setHeader("Vary", "Accept-Encoding");
         res.setHeader(
@@ -256,6 +282,7 @@ else if (action === "stock") {
   );
   for (const signal of ["SIGINT", "SIGTERM"])
     process.once(signal, () => {
+      for (const id of timers) clearInterval(id);
       const timer = setTimeout(() => process.exit(0), 10000);
       timer.unref();
       server.close(() => {
@@ -265,17 +292,21 @@ else if (action === "stock") {
         });
       });
     });
-  setInterval(
-    () => drain().catch(() => console.error("Push queue unavailable")),
-    5000,
-  ).unref();
-  setInterval(async () => {
-    try {
-      await cleanMailbox();
-    } catch {
-      console.error("Mailbox unavailable");
-    }
-  }, 60000).unref();
+  timers.push(
+    setInterval(
+      () => drain().catch(() => console.error("Push queue unavailable")),
+      5000,
+    ).unref(),
+  );
+  timers.push(
+    setInterval(async () => {
+      try {
+        await cleanMailbox();
+      } catch {
+        console.error("Mailbox unavailable");
+      }
+    }, 60000).unref(),
+  );
   server.on("listening", startMaintenance);
   server.listen(port, "0.0.0.0", () =>
     console.log(

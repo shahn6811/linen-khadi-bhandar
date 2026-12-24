@@ -37,7 +37,8 @@ async function body(req, max = 16384) {
 }
 
 export async function admin(req, res, send) {
-  const path = req.url.slice(11);
+  const urlObj = new URL(req.url, "http://localhost");
+  const path = urlObj.pathname.slice(11);
   const current = req.headers.cookie
     ?.split(/;\s*/)
     .find((x) => x.startsWith("lkb="))
@@ -65,12 +66,26 @@ export async function admin(req, res, send) {
     return res.end(photo.image);
   }
   if (path === "data" && req.method === "GET") {
-    const orders = await db
-      .prepare(
-        "SELECT o.*, (SELECT count(*) FROM emails e WHERE e.id=o.id AND sent=0) AS pending FROM orders o ORDER BY o.rowid DESC",
-      )
-      .all();
+    const rawLimit = urlObj.searchParams.get("limit");
+    const rawOffset = urlObj.searchParams.get("offset");
+    const totalOrders = (await db.prepare("SELECT count(*) n FROM orders").get()).n;
+    const orders =
+      rawLimit !== null
+        ? await db
+            .prepare(
+              "SELECT o.*, (SELECT count(*) FROM emails e WHERE e.id=o.id AND sent=0) AS pending FROM orders o ORDER BY o.rowid DESC LIMIT ? OFFSET ?",
+            )
+            .all(
+              Math.max(1, Math.min(500, Number(rawLimit) || 100)),
+              Math.max(0, Number(rawOffset) || 0),
+            )
+        : await db
+            .prepare(
+              "SELECT o.*, (SELECT count(*) FROM emails e WHERE e.id=o.id AND sent=0) AS pending FROM orders o ORDER BY o.rowid DESC",
+            )
+            .all();
     return send({
+      totalOrders,
       management: await dashboard(),
       security: { mfa, events: await history() },
       settings: await settings(),

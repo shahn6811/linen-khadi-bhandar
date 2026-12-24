@@ -1,4 +1,5 @@
 import { post } from "./Account.jsx";
+import { ErrorBoundary } from "../shared/ErrorBoundary.jsx";
 import { useRef } from "react";
 import { Delivery } from "./Delivery.jsx";
 import { Edit, productTitle, CompareTray } from "./Edit.jsx";
@@ -49,7 +50,17 @@ function ShopContact({ config: c }) {
   return (
     <div className="shopContact">
       {phone && <a href={"tel:" + phone.replace(/[^+0-9]/g, "")}>{phone}</a>}
+      {c.whatsapp && (
+        <a
+          target="_blank"
+          rel="noopener noreferrer"
+          href={"https://wa.me/" + String(c.whatsapp).replace(/\D/g, "")}
+        >
+          WhatsApp
+        </a>
+      )}
       {email && <a href={"mailto:" + email}>{email}</a>}
+      {c.hours && <span>{c.hours}</span>}
       {c.features?.showMap && (c.mapUrl || c.location) && (
         <a
           target="_blank"
@@ -144,7 +155,24 @@ function App() {
     [err, setError] = useState(""),
     [receipt, setReceipt] = useState(null),
     [pickup, setPickup] = useState(false),
+    [note, setNote] = useState(""),
+    [debouncedQuery, setDebouncedQuery] = useState(""),
     [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(query), 150);
+    return () => clearTimeout(t);
+  }, [query]);
+  useEffect(() => {
+    if (!browsing) return;
+    const p = new URLSearchParams();
+    p.set("collection", String(group));
+    if (kind) p.set("kind", kind);
+    if (size) p.set("size", size);
+    if (stockOnly) p.set("stock", "1");
+    if (sort) p.set("sort", String(sort));
+    if (debouncedQuery.trim()) p.set("q", debouncedQuery.trim());
+    history.replaceState(null, "", "?" + p.toString());
+  }, [browsing, group, kind, size, stockOnly, sort, debouncedQuery]);
   const product = (id) => products.find((p) => p.id === id);
   const [direct, buy] = useState(null);
   const cartKey = JSON.stringify(bag);
@@ -262,6 +290,11 @@ function App() {
           clearFilters();
           setGroup(Number(params.get("collection")) || 0);
           setKind(params.get("kind") || "");
+          setSize(params.get("size") || "");
+          setStockOnly(params.get("stock") === "1");
+          setSort(params.get("sort") || "");
+          setQuery(params.get("q") || "");
+          setDebouncedQuery(params.get("q") || "");
         }
         if (panel === "Details") show("");
         return;
@@ -326,14 +359,27 @@ function App() {
     );
   }
   async function track(id) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const r = await fetch("/api/status/" + encodeURIComponent(id), {
         headers:
           last.id === id && last.requestId
             ? { "X-Checkout-Request": last.requestId }
             : {},
+        signal: controller.signal,
       });
-      if (!r.ok) throw Error();
+      const reqId = r.headers.get("x-request-id");
+      const ref = reqId ? ` (ref: ${reqId.slice(0, 8)})` : "";
+      if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
+        throw Error(
+          errBody.error ||
+            (r.status === 404
+              ? "Order not found. Check your order ID."
+              : `Order unavailable (HTTP ${r.status})${ref}.`),
+        );
+      }
       const data = await r.json();
       setReceipt({ ...data, id });
       show("Order status");
@@ -343,10 +389,16 @@ function App() {
         last.cart === JSON.stringify(bag)
       )
         setBag([]);
-    } catch {
+    } catch (e) {
       show("Order status");
       setReceipt(null);
-      setError("Order unavailable. Contact the shop.");
+      setError(
+        controller.signal.aborted
+          ? "Request timed out. Please retry in a moment."
+          : e.message || "Order unavailable. Contact the shop.",
+      );
+    } finally {
+      clearTimeout(timer);
     }
   }
   useEffect(() => {
@@ -436,11 +488,21 @@ function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(45000),
       });
-      let data = await r.json();
+      const reqId = r.headers.get("x-request-id");
+      const ref = reqId ? ` (ref: ${reqId.slice(0, 8)})` : "";
+      let data = await r.json().catch(() => {
+        throw Error(
+          `Store unavailable (HTTP ${r.status})${ref}. Check your order list before retrying.`,
+        );
+      });
       if (!r.ok) {
         sessionStorage.removeItem("attempt");
-        setError(data.error);
+        setError(
+          (data.error || `Order failed (HTTP ${r.status})`) +
+            (r.status >= 500 ? ref : ""),
+        );
       } else if (data.processing) {
         setLastOrder({
           id: data.id,
@@ -469,8 +531,12 @@ function App() {
         show("Order confirmed");
       }
       await refresh();
-    } catch {
-      setError("Connection interrupted. Check the order list before retrying.");
+    } catch (e) {
+      setError(
+        e?.message?.startsWith("Store unavailable")
+          ? e.message
+          : "Connection interrupted. Check your order list before retrying.",
+      );
     } finally {
       setBusy(false);
     }
@@ -494,7 +560,7 @@ function App() {
   }, [p, opt]);
   useEffect(() => setLimit(12), [size, stockOnly, group, query, sort, kind]);
   const matches = products
-    .filter((p) => search(p, query))
+    .filter((p) => search(p, debouncedQuery))
     .sort((a, b) => (sort ? (a.price - b.price) * Number(sort) : 0));
   const list = matches.filter(
     (p) =>
@@ -1369,6 +1435,8 @@ function App() {
                   setPin,
                   pickup,
                   setPickup,
+                  note,
+                  setNote,
                   offline,
                   changed,
                 }}
@@ -1574,4 +1642,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+);
