@@ -112,6 +112,7 @@ const GARMENT_METRES = {
   shirtHalf: { label: ["Half-sleeve shirt", "आधी बाजू शर्ट"], m: 1.75 },
   shirtFull: { label: ["Full-sleeve shirt", "पूरी बाजू शर्ट"], m: 2.25 },
   kurta: { label: ["Kurta", "कुर्ता"], m: 2.5 },
+  kurti: { label: ["Kurti", "कुर्ती"], m: 2.0 },
   pajama: { label: ["Pajama / Trouser", "पायजामा / पैंट"], m: 2.0 },
   kurtaSet: { label: ["Kurta + Pajama", "कुर्ता + पायजामा"], m: 4.5 },
   suit: { label: ["Salwar suit", "सलवार सूट"], m: 5.0 },

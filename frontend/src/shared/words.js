@@ -808,7 +808,8 @@ Kurta|कुर्ता
 Dress|ड्रेस
 Khadi fabric|खादी कपड़ा
 Tunic|ट्यूनिक
-Blouse|ब्लाउज़
+Blouse|कुर्ती
+Kurti|कुर्ती
 Waistcoat|सदरी
 Patterned fabric|पैटर्न वाला कपड़ा
 Jumpsuit|जंपसूट
@@ -823,7 +824,8 @@ Band Collar Kurta|बंद गले का कुर्ता
 Khadi|खादी
 Stripe Tunic|धारीदार ट्यूनिक
 Sky Pinstripe Shirt|आसमानी महीन धारीदार शर्ट
-Button Blouse|बटन वाला ब्लाउज़
+Button Blouse|बटन वाली कुर्ती
+Button Kurti|बटन वाली कुर्ती
 Linen|लिनन
 Nehru Waistcoat|नेहरू सदरी
 Ivory Kurta|हाथीदाँत रंग का कुर्ता
@@ -852,7 +854,8 @@ Textured Kurta|बनावट वाला कुर्ता
 Check|चेक
 Gathered Dress|चुन्नट वाली ड्रेस
 Wrap Top|रैप टॉप
-Peasant Blouse|पीज़ेंट ब्लाउज़
+Peasant Blouse|पीज़ेंट कुर्ती
+Peasant Kurti|पीज़ेंट कुर्ती
 Cuban Shirt|क्यूबन शर्ट
 Sleeveless Dress|बिना आस्तीन की ड्रेस
 Sleeveless Tunic|बिना आस्तीन की ट्यूनिक
@@ -861,7 +864,8 @@ Mandarin Shirt|मैंडरिन शर्ट
 Stripe Shirt|धारीदार शर्ट
 A-Line Kurta|ए-लाइन कुर्ता
 Pink Tunic|गुलाबी ट्यूनिक
-Revere Blouse|रिवियर ब्लाउज़
+Revere Blouse|रिवियर कुर्ती
+Revere Kurti|रिवियर कुर्ती
 Utility Jacket|यूटिलिटी जैकेट
 Gathered Kurta|चुन्नट वाला कुर्ता
 Linen Kurta White|सफेद लिनन कुर्ता
@@ -871,7 +875,8 @@ Rust Belted Dress|गेरुआ बेल्ट वाली ड्रेस
 Maroon Band Collar Kurta|मैरून बंद गले का कुर्ता
 Wine Khadi|वाइन खादी
 Indigo Stripe Tunic|नील धारीदार ट्यूनिक
-Plum Button Blouse|आलूबुखारा बटन वाला ब्लाउज़
+Plum Button Blouse|आलूबुखारा बटन वाली कुर्ती
+Plum Button Kurti|आलूबुखारा बटन वाली कुर्ती
 Butter Yellow Linen|हल्का पीला लिनन
 Ochre Nehru Waistcoat|गेरू नेहरू सदरी
 Blue Pinstripe Linen|नीला महीन धारीदार लिनन
@@ -912,7 +917,8 @@ Bottle Green Shirt|बोतल हरा शर्ट
 Lavender Khadi|लैवेंडर खादी
 Teal Linen Shirt|फ़िरोज़ी लिनन शर्ट
 Pale Ivory Linen|हल्का हाथीदाँत लिनन
-White Peasant Blouse|सफेद पीज़ेंट ब्लाउज़
+White Peasant Blouse|सफेद पीज़ेंट कुर्ती
+White Peasant Kurti|सफेद पीज़ेंट कुर्ती
 Scarlet Khadi|सुर्ख लाल खादी
 Terracotta Cuban Shirt|टेराकोटा क्यूबन शर्ट
 Black Pinstripe Linen|काला महीन धारीदार लिनन
@@ -938,7 +944,8 @@ Charcoal Linen Shirt|चारकोल लिनन शर्ट
 Olive Gingham Check|जैतूनी गिंघम चेक
 Lilac A-Line Kurta|लाइलैक ए-लाइन कुर्ता
 Coral Khadi|मूंगा खादी
-Pistachio Blouse|पिस्ता ब्लाउज़
+Pistachio Blouse|पिस्ता कुर्ती
+Pistachio Kurti|पिस्ता कुर्ती
 Sea Green Linen|समुद्री हरा लिनन
 Lavender Short Kurta|लैवेंडर छोटा कुर्ता
 Charcoal Linen|चारकोल लिनन
@@ -946,7 +953,8 @@ Berry Pink Tunic|बेरी गुलाबी ट्यूनिक
 Violet Khadi|बैंगनी खादी
 Lemon Button Kurta|नींबू बटन वाला कुर्ता
 Oatmeal Linen|जई लिनन
-Mint Revere Blouse|पुदीना रिवियर ब्लाउज़
+Mint Revere Blouse|पुदीना रिवियर कुर्ती
+Mint Revere Kurti|पुदीना रिवियर कुर्ती
 Brick Red Khadi|ईंट लाल खादी
 Mustard Stripe Shirt|सरसों धारीदार शर्ट
 Green Stripe Linen|हरा धारीदार लिनन
