@@ -127,7 +127,7 @@ else if (action === "stock") {
       );
       res.setHeader(
         "Permissions-Policy",
-        "camera=(self), microphone=(), geolocation=(), payment=()",
+        "camera=(self), microphone=(self), geolocation=(), payment=()",
       );
       res.setHeader("X-Frame-Options", "DENY");
       res.setHeader("Cross-Origin-Resource-Policy", "same-origin");

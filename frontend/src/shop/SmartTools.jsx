@@ -530,8 +530,29 @@ export function VoiceSearchButton({ onResult }) {
         const transcript = ev.results?.[0]?.[0]?.transcript || "";
         if (transcript.trim()) onResult(transcript.trim());
       };
-      rec.onerror = () => {
-        setMsg(hi ? "आवाज़ नहीं सुनी जा सकी।" : "Could not hear voice input.");
+      rec.onerror = (ev) => {
+        const code = ev?.error || "";
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          setMsg(
+            hi
+              ? "माइक्रोफ़ोन की अनुमति दें (ब्राउज़र सेटिंग में)।"
+              : "Allow microphone access in browser site settings.",
+          );
+        } else if (code === "audio-capture") {
+          setMsg(
+            hi ? "माइक्रोफ़ोन नहीं मिला।" : "No microphone found on this device.",
+          );
+        } else if (code === "network") {
+          setMsg(
+            hi
+              ? "वॉइस खोज के लिए इंटरनेट कनेक्शन जाँचें।"
+              : "Voice service needs an internet connection.",
+          );
+        } else if (code === "no-speech") {
+          setMsg(hi ? "कुछ सुनाई नहीं दिया। फिर बोलें।" : "No speech heard. Try again.");
+        } else {
+          setMsg(hi ? "आवाज़ नहीं सुनी जा सकी।" : "Could not hear voice input.");
+        }
       };
       rec.onend = () => setListening(false);
       recRef.current = rec;
@@ -539,11 +560,12 @@ export function VoiceSearchButton({ onResult }) {
       rec.start();
     } catch {
       setListening(false);
+      setMsg(hi ? "वॉइस खोज शुरू नहीं हो सकी।" : "Could not start voice search.");
     }
   }
 
   return (
-    <>
+    <span className="voiceWrap">
       <button
         type="button"
         className={`voiceBtn${listening ? " active" : ""}`}
@@ -557,11 +579,16 @@ export function VoiceSearchButton({ onResult }) {
               : "Voice search"
         }
         aria-pressed={listening}
+        title={msg || (hi ? "बोलकर खोजें" : "Voice search")}
         onClick={toggle}
       >
         {listening ? <MicOff size={18} /> : <Mic size={18} />}
       </button>
-      {msg && <small role="status">{msg}</small>}
-    </>
+      {msg && (
+        <small className="voiceMsg" role="status">
+          {msg}
+        </small>
+      )}
+    </span>
   );
 }

@@ -2335,12 +2335,21 @@ body:has(.shopHeader) .phonebar {
 }
 .searchRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 .searchRow input[type="search"] {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
+}
+.voiceWrap {
+  display: contents;
+}
+.voiceMsg {
+  flex: 1 1 100%;
+  font-size: 12.5px;
+  color: #8c1d18;
 }
 .voiceBtn {
   min-width: 44px;
