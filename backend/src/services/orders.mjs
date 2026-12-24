@@ -414,9 +414,9 @@ export async function payment(data) {
       id,
     );
     return { id, url: link.url };
-  } catch {
+  } catch (err) {
     // A timeout can occur after the provider created a payable link.
-    console.error("Confirming payment link by reference", id);
+    console.error("Confirming payment link by reference", id, err?.message || "");
     return { id, processing: true };
   }
 }

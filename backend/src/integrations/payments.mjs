@@ -1,18 +1,28 @@
 import { origin } from "../config.mjs";
 const e = process.env;
+async function razorpayError(res, label) {
+  let desc = "";
+  try {
+    const body = await res.json();
+    const raw = body?.error?.description || body?.error?.reason || "";
+    desc = String(raw).replace(/[\r\n]+/g, " ").trim().slice(0, 160);
+  } catch {}
+  return Error(
+    label + " (HTTP " + res.status + ")" + (desc ? ": " + desc : "."),
+  );
+}
 export async function findLink(id, total) {
   const response = await fetch(
     "https://api.razorpay.com/v1/payment_links?" +
       new URLSearchParams({ reference_id: id }),
     {
-      headers: auth(),
+      headers: auth(false),
       redirect: "error",
       signal: AbortSignal.timeout(12000),
     },
   );
   if (response.status === 404) return null;
-  if (!response.ok)
-    throw Error("Razorpay lookup failed (HTTP " + response.status + ").");
+  if (!response.ok) throw await razorpayError(response, "Razorpay lookup failed");
   const result = await response.json();
   if (!Array.isArray(result.payment_links) || result.payment_links.length > 1)
     throw Error("Multiple Razorpay links found; review in Razorpay dashboard.");
@@ -23,14 +33,14 @@ export async function findLink(id, total) {
     throw Error("Invalid link");
   return { id: item.id, url: item.short_url };
 }
-function auth() {
+function auth(json = true) {
   return {
     Authorization:
       "Basic " +
       Buffer.from(e.RAZORPAY_KEY_ID + ":" + e.RAZORPAY_KEY_SECRET).toString(
         "base64",
       ),
-    "Content-Type": "application/json",
+    ...(json ? { "Content-Type": "application/json" } : {}),
   };
 }
 function validate(d, id, amount) {
@@ -51,7 +61,7 @@ export async function gateway(id, total, link, brand) {
       method: link ? "GET" : "POST",
       redirect: "error",
       signal: AbortSignal.timeout(12000),
-      headers: auth(),
+      headers: auth(!link),
       body: link
         ? undefined
         : JSON.stringify({
@@ -71,8 +81,7 @@ export async function gateway(id, total, link, brand) {
           }),
     },
   );
-  if (!res.ok)
-    throw Error("Razorpay check failed (HTTP " + res.status + ").");
+  if (!res.ok) throw await razorpayError(res, "Razorpay check failed");
   const d = await res.json();
   validate(d, id, amount);
   if (link) {
@@ -95,11 +104,10 @@ export async function cancelLink(id, total, link) {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(12000),
-      headers: auth(),
+      headers: auth(!link),
     },
   );
-  if (!res.ok)
-    throw Error("Razorpay cancellation failed (HTTP " + res.status + ").");
+  if (!res.ok) throw await razorpayError(res, "Razorpay cancellation failed");
   const d = await res.json();
   validate(d, id, amount);
   if (d.id !== link) throw Error("Payment mismatch");
