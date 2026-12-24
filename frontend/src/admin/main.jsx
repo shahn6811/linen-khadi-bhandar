@@ -5,21 +5,29 @@ const askDialog = (v) => window.confirm(trDialog(v)),
 import { Tools, hi, localise, search } from "../shared/language.jsx";
 import { useMemo } from "react";
 import { Home, Bell } from "lucide-react";
-import { Spotlight } from "./Spotlight.jsx";
 import { featured } from "../shared/featured.js";
 import { GalleryHorizontalEnd, ArrowRight } from "lucide-react";
 import { Security, Authenticator } from "./Security.jsx";
 import { Brand } from "../shared/Brand.jsx";
 import { money } from "../shared/money.js";
-import { StoreSettings } from "./StoreSettings.jsx";
-import { Order } from "./Order.jsx";
-import { Editor } from "./Editor.jsx";
 import { labels, date, stock } from "./model.js";
 import { api } from "./api.js";
 import { download } from "./download.js";
 import { Settings } from "lucide-react";
 import { useDialog } from "../shared/dialog.jsx";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense, lazy } from "react";
+const Spotlight = lazy(() =>
+  import("./Spotlight.jsx").then((m) => ({ default: m.Spotlight })),
+);
+const StoreSettings = lazy(() =>
+  import("./StoreSettings.jsx").then((m) => ({ default: m.StoreSettings })),
+);
+const Order = lazy(() =>
+  import("./Order.jsx").then((m) => ({ default: m.Order })),
+);
+const Editor = lazy(() =>
+  import("./Editor.jsx").then((m) => ({ default: m.Editor })),
+);
 import { ErrorBoundary } from "../shared/ErrorBoundary.jsx";
 import { createRoot } from "react-dom/client";
 import {
@@ -704,13 +712,15 @@ function App() {
                 save={(payload) => run("manage", payload)}
               />
             ) : modal.title === "Home slider" ? (
-              <Spotlight
-                products={products}
-                value={data.settings.spotlight}
-                run={run}
-                busy={busy}
-                dirty={dirty}
-              />
+              <Suspense fallback={<p role="status">Loading…</p>}>
+                <Spotlight
+                  products={products}
+                  value={data.settings.spotlight}
+                  run={run}
+                  busy={busy}
+                  dirty={dirty}
+                />
+              </Suspense>
             ) : modal.title === "Account security" ? (
               <Security
                 security={data.security}
@@ -735,12 +745,14 @@ function App() {
                 >
                   Account security <ChevronRight />
                 </button>
-                <StoreSettings
-                  item={modal.item}
-                  run={run}
-                  busy={busy}
-                  dirty={dirty}
-                />
+                <Suspense fallback={<p role="status">Loading…</p>}>
+                  <StoreSettings
+                    item={modal.item}
+                    run={run}
+                    busy={busy}
+                    dirty={dirty}
+                  />
+                </Suspense>
               </>
             ) : modal.title !== "Order details" ? (
               <>
@@ -795,18 +807,22 @@ function App() {
                     Duplicate product
                   </button>
                 )}
-                <Editor
-                  key={modal.title}
-                  template={modal.template}
-                  dirty={dirty}
-                  quick={modal.title === "Adjust stock"}
-                  item={modal.item}
-                  run={run}
-                  busy={busy}
-                />
+                <Suspense fallback={<p role="status">Loading…</p>}>
+                  <Editor
+                    key={modal.title}
+                    template={modal.template}
+                    dirty={dirty}
+                    quick={modal.title === "Adjust stock"}
+                    item={modal.item}
+                    run={run}
+                    busy={busy}
+                  />
+                </Suspense>
               </>
             ) : (
-              <Order dirty={dirty} o={modal.item} run={run} busy={busy} />
+              <Suspense fallback={<p role="status">Loading…</p>}>
+                <Order dirty={dirty} o={modal.item} run={run} busy={busy} />
+              </Suspense>
             )}
             {alert}
           </div>

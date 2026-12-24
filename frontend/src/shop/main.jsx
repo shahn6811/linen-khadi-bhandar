@@ -10,7 +10,7 @@ import { Home, UserRound, Bell } from "lucide-react";
 import { Featured } from "./Featured.jsx";
 import { featured } from "../shared/featured.js";
 import { useDialog } from "../shared/dialog.jsx";
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Search,
@@ -35,8 +35,10 @@ import { Brand } from "../shared/Brand.jsx";
 import { useStorefront } from "./useStorefront.js";
 import { useSaved } from "./useSaved.js";
 import { Campaign } from "./Campaign.jsx";
-import { ProductDetails } from "./ProductDetails.jsx";
-import { Bag } from "./Bag.jsx";
+const ProductDetails = lazy(() =>
+  import("./ProductDetails.jsx").then((m) => ({ default: m.ProductDetails })),
+);
+const Bag = lazy(() => import("./Bag.jsx").then((m) => ({ default: m.Bag })));
 import { units, options } from "./variants.js";
 import { Account, useAccount, carryBag } from "./Account.jsx";
 const groups = ["All pieces", "Fabrics", "Ready-made"];
@@ -304,7 +306,10 @@ function App() {
         openProduct(found);
         const variant = new URLSearchParams(location.search).get("variant");
         if (found.options.includes(variant)) setOption(variant);
-      } else if (loaded) setError("This item is no longer available.");
+      } else if (loaded) {
+        setItem("");
+        show("Details");
+      }
     };
     if (loaded && panel !== "Details") restore();
     window.addEventListener("popstate", restore);
@@ -1324,11 +1329,17 @@ function App() {
               </div>
             )}
             {panel === "Details" && !p && (
-              <p>This item is no longer available.</p>
+              <div className="empty">
+                <p>This item is no longer available.</p>
+                <button className="primary" onClick={() => selectCollection(0, "")}>
+                  Browse collection
+                </button>
+              </div>
             )}
             {panel === "Details" && p && (
               <>
-                <ProductDetails
+                <Suspense fallback={<p role="status">Loading…</p>}>
+                  <ProductDetails
                   key={p.id}
                   account={account}
                   {...{
@@ -1369,6 +1380,7 @@ function App() {
                     setError,
                   }}
                 />
+                </Suspense>
                 {config.features?.compare && (
                   <section className="compareZone">
                     <button
@@ -1411,7 +1423,8 @@ function App() {
               </>
             )}
             {["Your bag", "Checkout"].includes(panel) && (
-              <Bag
+              <Suspense fallback={<p role="status">Loading…</p>}>
+                <Bag
                 key={panel}
                 {...{ account, deal, setDeal: setOffer, subtotal }}
                 {...{
@@ -1442,6 +1455,7 @@ function App() {
                 }}
                 removeLost={() => setBag(lines)}
               />
+              </Suspense>
             )}
             {panel === "Order status" && receipt && (
               <>

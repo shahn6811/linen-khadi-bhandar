@@ -7,7 +7,7 @@ const assets = new Map();
 import { drain } from "./services/push.mjs";
 import { cleanMailbox } from "./services/recovery.mjs";
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { db, client, owner } from "./db.mjs";
@@ -211,7 +211,13 @@ else if (action === "stock") {
           res.statusCode = 404;
           return res.end();
         }
-        const f = files.get(req.url.split("?")[0]);
+        const pathname = req.url.split("?")[0];
+        const chunkMatch = /^\/([A-Za-z][A-Za-z0-9]{0,24}-[A-Z0-9]{6,16}\.js)$/.exec(pathname);
+        const f =
+          files.get(pathname) ||
+          (chunkMatch && existsSync(join(frontend, chunkMatch[1]))
+            ? chunkMatch[1]
+            : null);
         if (
           mode !== "live" ||
           f === "admin.html" ||

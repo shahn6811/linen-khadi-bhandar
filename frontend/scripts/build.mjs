@@ -1,11 +1,15 @@
 import { build, context } from "esbuild";
-import { cpSync, mkdirSync, watch } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, unlinkSync, watch } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 export async function compile(dev = false) {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const outdir = resolve(root, dev ? ".dev" : "dist");
   mkdirSync(outdir, { recursive: true });
+  for (const name of readdirSync(outdir)) {
+    if (/^[A-Za-z][A-Za-z0-9]*-[A-Z0-9]{8}\.js(\.map)?$/.test(name))
+      unlinkSync(join(outdir, name));
+  }
   const copy = () =>
     cpSync(resolve(root, "public"), outdir, {
       recursive: true,
@@ -25,6 +29,8 @@ export async function compile(dev = false) {
     absWorkingDir: root,
     entryPoints: { app: "src/shop/main.jsx", admin: "src/admin/main.jsx" },
     outdir,
+    format: "esm",
+    splitting: true,
     bundle: true,
     minify: !dev,
     external: ["/scanner.js"],
