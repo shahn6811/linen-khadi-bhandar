@@ -115,7 +115,6 @@ const GARMENT_METRES = {
   pajama: { label: ["Pajama / Trouser", "पायजामा / पैंट"], m: 2.0 },
   kurtaSet: { label: ["Kurta + Pajama", "कुर्ता + पायजामा"], m: 4.5 },
   suit: { label: ["Salwar suit", "सलवार सूट"], m: 5.0 },
-  blouse: { label: ["Blouse", "ब्लाउज़"], m: 1.0 },
 };
 
 const BUILD_ADD = {
