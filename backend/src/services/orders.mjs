@@ -118,6 +118,7 @@ export async function order({
         "Check your bag. A product or price changed.",
       );
       const customOk =
+        flags.customCut !== false &&
         p.fabric &&
         p.customCut &&
         typeof option === "string" &&
@@ -164,6 +165,10 @@ export async function order({
     );
     let total = Math.round((subtotalAmt + effectiveShipping) * 100) / 100;
     const isGift = gift === "yes";
+    check(
+      !isGift || flags.giftMode !== false,
+      "Gift orders are currently unavailable.",
+    );
     check(
       (!gift || gift === "yes") &&
         typeof message === "string" &&

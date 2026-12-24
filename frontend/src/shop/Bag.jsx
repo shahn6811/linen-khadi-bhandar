@@ -42,7 +42,8 @@ export function Bag({
   const [preview, simulate] = useState("success");
   const [isGift, setIsGift] = useState(false);
   const [giftMsg, setGiftMsg] = useState("");
-  const savedTailor = readTailorNote();
+  const f = config.features || {};
+  const savedTailor = f.buyAgain !== false ? readTailorNote() : "";
   const freeThreshold = config.fulfilment?.freeShippingThreshold || 0;
   const freeRemaining = Math.max(0, Math.round((freeThreshold - subtotal) * 100) / 100);
   const freePct =
@@ -167,7 +168,7 @@ export function Bag({
                       : "Shipping · " + money(effectiveShipping)}
                 </p>
               )}
-              {!pickup && freeThreshold > 0 && config.shipping > 0 && (
+              {f.freeShippingBar !== false && !pickup && freeThreshold > 0 && config.shipping > 0 && (
                 <div className="freeShipBar" role="status">
                   <div className="freeShipHead">
                     <Truck size={14} />
@@ -186,7 +187,9 @@ export function Bag({
                   </div>
                 </div>
               )}
-              <DispatchEstimator config={config} pickup={pickup} />
+              {f.dispatchEstimate !== false && (
+                <DispatchEstimator config={config} pickup={pickup} />
+              )}
               {(config.features?.coupons || deal?.redeem) && (
                 <Coupon {...{ deal, setDeal, subtotal }} />
               )}
@@ -442,41 +445,43 @@ export function Bag({
                     : "Insert my saved tailoring note"}
                 </button>
               )}
-              <div className="giftBox">
-                <label className="toggle">
-                  <input
-                    type="checkbox"
-                    name="gift"
-                    value="yes"
-                    checked={isGift}
-                    onChange={(e) => setIsGift(e.target.checked)}
-                  />
-                  <Gift size={15} />
-                  <span>
-                    {hi
-                      ? "यह उपहार है — पैकिंग स्लिप पर कीमत छिपाएँ"
-                      : "This is a gift — hide prices on the packing slip"}
-                  </span>
-                </label>
-                {isGift && (
-                  <label className="field">
-                    <span>{hi ? "उपहार संदेश (वैकल्पिक)" : "Gift message (optional)"}</span>
-                    <textarea
-                      name="message"
-                      rows={2}
-                      maxLength={180}
-                      value={giftMsg}
-                      onChange={(e) => setGiftMsg(e.target.value)}
-                      placeholder={
-                        hi
-                          ? "जैसे: शुभ विवाह / जन्मदिन की शुभकामनाएँ!"
-                          : "e.g., Wishing you a wonderful celebration!"
-                      }
+              {f.giftMode !== false && (
+                <div className="giftBox">
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      name="gift"
+                      value="yes"
+                      checked={isGift}
+                      onChange={(e) => setIsGift(e.target.checked)}
                     />
-                    <small>{giftMsg.length}/180</small>
+                    <Gift size={15} />
+                    <span>
+                      {hi
+                        ? "यह उपहार है — पैकिंग स्लिप पर कीमत छिपाएँ"
+                        : "This is a gift — hide prices on the packing slip"}
+                    </span>
                   </label>
-                )}
-              </div>
+                  {isGift && (
+                    <label className="field">
+                      <span>{hi ? "उपहार संदेश (वैकल्पिक)" : "Gift message (optional)"}</span>
+                      <textarea
+                        name="message"
+                        rows={2}
+                        maxLength={180}
+                        value={giftMsg}
+                        onChange={(e) => setGiftMsg(e.target.value)}
+                        placeholder={
+                          hi
+                            ? "जैसे: शुभ विवाह / जन्मदिन की शुभकामनाएँ!"
+                            : "e.g., Wishing you a wonderful celebration!"
+                        }
+                      />
+                      <small>{giftMsg.length}/180</small>
+                    </label>
+                  )}
+                </div>
+              )}
               {!pickup && (
                 <Delivery
                   {...{ config, pin }}

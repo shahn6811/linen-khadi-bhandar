@@ -176,4 +176,39 @@ test("smart catalog fields validate cleanly, support 0.25m custom cuts, free shi
   await cancelPending({ id: o2.id, ownerOverride: true });
   const stockRestored = (await db.prepare("SELECT qty FROM stock WHERE sku='FAB_CUSTOM' AND variant='roll'").get()).qty;
   assert.equal(stockRestored, 3.25);
+
+  // Turning off feature flags blocks customCut and giftMode server-side
+  const s2 = await settings();
+  await saveSettings({
+    ...s2,
+    features: { ...s2.features, customCut: false, giftMode: false },
+  });
+  await assert.rejects(
+    () =>
+      order({
+        items: [{ id: "FAB_CUSTOM", option: "1.75", qty: 1, price: 400 }],
+        name: "Ravi",
+        phone: "9876543210",
+        address: "Main Road",
+        pin: "232326",
+        result: "success",
+        shipping: 60,
+      }),
+    /cut length/,
+  );
+  await assert.rejects(
+    () =>
+      order({
+        items: [{ id: "FAB_CUSTOM", option: "1.5", qty: 1, price: 400 }],
+        name: "Ravi",
+        phone: "9876543210",
+        address: "Main Road",
+        pin: "232326",
+        result: "success",
+        shipping: 60,
+        gift: "yes",
+        message: "Gift",
+      }),
+    /Gift orders/,
+  );
 });

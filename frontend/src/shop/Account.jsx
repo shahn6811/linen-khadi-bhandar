@@ -718,48 +718,50 @@ export function Account({ account: a, track, detail, show, config }) {
             ))}
           </div>
               <div className="memberContent">
-                <section className="tailorCard">
-                  <label>
-                    <strong>
-                      {hi ? "मेरा सिलाई / फ़िट नोट" : "My tailoring / fit note"}
-                    </strong>
-                    <input
-                      type="text"
-                      maxLength={160}
-                      value={tailorDraft}
-                      onChange={(e) => {
-                        setTailorSaved(false);
-                        setTailorDraft(e.target.value);
+                {config.features?.buyAgain !== false && (
+                  <section className="tailorCard">
+                    <label>
+                      <strong>
+                        {hi ? "मेरा सिलाई / फ़िट नोट" : "My tailoring / fit note"}
+                      </strong>
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={tailorDraft}
+                        onChange={(e) => {
+                          setTailorSaved(false);
+                          setTailorDraft(e.target.value);
+                        }}
+                        placeholder={
+                          hi
+                            ? "जैसे: 40 सीना, ढीली बाजू पसंद"
+                            : "e.g., 40 chest, prefers relaxed sleeves"
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="outline"
+                      onClick={() => {
+                        saveTailorNote(tailorDraft);
+                        setTailorSaved(true);
                       }}
-                      placeholder={
-                        hi
-                          ? "जैसे: 40 सीना, ढीली बाजू पसंद"
-                          : "e.g., 40 chest, prefers relaxed sleeves"
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="outline"
-                    onClick={() => {
-                      saveTailorNote(tailorDraft);
-                      setTailorSaved(true);
-                    }}
-                  >
-                    {tailorSaved
-                      ? hi
-                        ? "सहेजा गया ✓"
-                        : "Saved ✓"
-                      : hi
-                        ? "सहेजें"
-                        : "Save note"}
-                  </button>
-                  <small>
-                    {hi
-                      ? "इस डिवाइस पर सहेजा जाता है — चेकआउट में एक क्लिक में जोड़ें।"
-                      : "Saved on this device for 1-tap insert at checkout."}
-                  </small>
-                </section>
+                    >
+                      {tailorSaved
+                        ? hi
+                          ? "सहेजा गया ✓"
+                          : "Saved ✓"
+                        : hi
+                          ? "सहेजें"
+                          : "Save note"}
+                    </button>
+                    <small>
+                      {hi
+                        ? "इस डिवाइस पर सहेजा जाता है — चेकआउट में एक क्लिक में जोड़ें।"
+                        : "Saved on this device for 1-tap insert at checkout."}
+                    </small>
+                  </section>
+                )}
             {section === "Notifications" && (
               <section className="desk">
                 <h3>Notifications</h3>

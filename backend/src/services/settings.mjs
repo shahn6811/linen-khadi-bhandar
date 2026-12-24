@@ -6,6 +6,20 @@ const defaultsFlags = {
   emailLogin: true,
   googleLogin: true,
   courierEstimate: true,
+  cutCalculator: true,
+  sizeFinder: true,
+  textureLoupe: true,
+  daylightVideo: true,
+  voiceSearch: true,
+  colourSwatches: true,
+  occasionFilters: true,
+  pairWith: true,
+  swatchPromo: true,
+  customCut: true,
+  freeShippingBar: true,
+  dispatchEstimate: true,
+  giftMode: true,
+  buyAgain: true,
 };
 import { publicPolicy } from "./operations.mjs";
 import { db, transaction } from "../db.mjs";

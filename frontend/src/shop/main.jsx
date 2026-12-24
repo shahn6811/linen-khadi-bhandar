@@ -233,8 +233,11 @@ function App() {
     }, 600);
     return () => clearTimeout(timer);
   }, [cartKey, uid]);
+  const flags = config?.features || {};
+  const allowOption = (p, o) =>
+    Boolean(p && (p.options.includes(o) || (flags.customCut !== false && hasOption(p, o))));
   const cart = direct && panel === "Checkout" ? [direct] : bag;
-  const lines = cart.filter((l) => hasOption(product(l.id), l.option));
+  const lines = cart.filter((l) => allowOption(product(l.id), l.option));
   const lost = loaded && lines.length < cart.length;
   const cost = (l) =>
     product(l.id).price * units(product(l.id), l.option) * l.qty;
@@ -263,7 +266,7 @@ function App() {
       .filter((l) => l.id === p.id && (p.fabric || l.option === o))
       .reduce((n, l) => n + l.qty * units(p, l.option), 0);
   const available = (p, o) =>
-    hasOption(p, o) && remaining(p, o) >= units(p, o);
+    allowOption(p, o) && remaining(p, o) >= units(p, o);
   const [quote, setQuote] = useState("");
   const currentQuote = JSON.stringify([
     config?.shipping,
@@ -634,36 +637,46 @@ function App() {
       (!kind || p.kind === kind) &&
       (!group || group === (p.fabric ? 1 : 2)) &&
       (!size || (!p.fabric && available(p, size))) &&
-      (!occasion || (p.occasion || []).includes(occasion)) &&
-      (!colorFilter ||
+      (flags.occasionFilters === false ||
+        !occasion ||
+        (p.occasion || []).includes(occasion)) &&
+      (flags.colourSwatches === false ||
+        !colorFilter ||
         String(p.color || "").toLowerCase() === colorFilter.toLowerCase()) &&
       (!stockOnly || options(p).some((o) => available(p, o))),
   );
-  const availableColors = [
-    ...new Map(
-      products
-        .filter((p) => p.color?.trim())
-        .map((p) => [p.color.trim().toLowerCase(), p.color.trim()]),
-    ).values(),
-  ].slice(0, 12);
-  const activeOccasions = OCCASIONS.filter(([id]) =>
-    products.some((p) => (p.occasion || []).includes(id)),
-  );
-  const buyAgainItems = uid
-    ? [
-        ...new Map(
-          (account.orders || [])
-            .filter((o) => ["delivered", "shipped", "packed", "paid", "test-paid"].includes(o.status))
-            .flatMap((o) => o.lines || [])
-            .map((l) => {
-              const prod = product(l.id);
-              if (!prod || !available(prod, l.option)) return null;
-              return [l.id + ":" + l.option, { p: prod, option: l.option }];
-            })
-            .filter(Boolean),
-        ).values(),
-      ].slice(0, 6)
-    : [];
+  const availableColors =
+    flags.colourSwatches === false
+      ? []
+      : [
+          ...new Map(
+            products
+              .filter((p) => p.color?.trim())
+              .map((p) => [p.color.trim().toLowerCase(), p.color.trim()]),
+          ).values(),
+        ].slice(0, 12);
+  const activeOccasions =
+    flags.occasionFilters === false
+      ? []
+      : OCCASIONS.filter(([id]) =>
+          products.some((p) => (p.occasion || []).includes(id)),
+        );
+  const buyAgainItems =
+    flags.buyAgain !== false && uid
+      ? [
+          ...new Map(
+            (account.orders || [])
+              .filter((o) => ["delivered", "shipped", "packed", "paid", "test-paid"].includes(o.status))
+              .flatMap((o) => o.lines || [])
+              .map((l) => {
+                const prod = product(l.id);
+                if (!prod || !available(prod, l.option)) return null;
+                return [l.id + ":" + l.option, { p: prod, option: l.option }];
+              })
+              .filter(Boolean),
+          ).values(),
+        ].slice(0, 6)
+      : [];
   const nav = (
     <>
       <button onClick={() => selectCollection(0, "")}>Shop all</button>
@@ -1501,12 +1514,14 @@ function App() {
                     setQuery(e.target.value);
                   }}
                 />
-                <VoiceSearchButton
-                  onResult={(txt) => {
-                    setGroup(0);
-                    setQuery(txt);
-                  }}
-                />
+                {flags.voiceSearch !== false && (
+                  <VoiceSearchButton
+                    onResult={(txt) => {
+                      setGroup(0);
+                      setQuery(txt);
+                    }}
+                  />
+                )}
               </div>
             )}
             {["Search", "Saved"].includes(panel) &&

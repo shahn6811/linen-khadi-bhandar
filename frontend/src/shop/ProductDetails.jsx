@@ -3,6 +3,7 @@ import { productTitle } from "./Edit.jsx";
 import { Delivery } from "./Delivery.jsx";
 import { Fit } from "./Aftercare.jsx";
 import {
+  ZoomIn,
   X,
   Copy,
   Share2,
@@ -56,15 +57,20 @@ export function ProductDetails({
   useEffect(() => {
     if (isCustomCut(p, opt)) setCustomVal(opt);
   }, [p, opt]);
+  const f = config?.features || {};
   const gallery = p ? [p.image, ...(p.gallery || [])] : [];
-  const colourSiblings = p.group
-    ? products.filter((x) => x.active && x.group === p.group)
-    : [];
-  const pairedItems = (p.pairWith || [])
-    .map((id) => products.find((x) => x.active && x.id === id && x.id !== p.id))
-    .filter(Boolean);
+  const colourSiblings =
+    f.colourSwatches !== false && p.group
+      ? products.filter((x) => x.active && x.group === p.group)
+      : [];
+  const pairedItems =
+    f.pairWith !== false
+      ? (p.pairWith || [])
+          .map((id) => products.find((x) => x.active && x.id === id && x.id !== p.id))
+          .filter(Boolean)
+      : [];
   const swatchPack =
-    p.fabric && !p.swatchSku
+    f.swatchPromo !== false && p.fabric && !p.swatchSku
       ? products.find(
           (x) =>
             x.active &&
@@ -115,11 +121,22 @@ export function ProductDetails({
             );
         }}
       >
-        <TextureLoupe
-          src={gallery[photo] || p.image}
-          alt={p.name}
-          onClick={() => setZoom(true)}
-        />
+        {f.textureLoupe !== false ? (
+          <TextureLoupe
+            src={gallery[photo] || p.image}
+            alt={p.name}
+            onClick={() => setZoom(true)}
+          />
+        ) : (
+          <button
+            className="zoom"
+            aria-label="Enlarge photo"
+            onClick={() => setZoom(true)}
+          >
+            <img className="photo" src={gallery[photo] || p.image} alt={p.name} />
+            <ZoomIn />
+          </button>
+        )}
         {gallery.length > 1 && (
           <div className="thumbs">
             {gallery.map((url, i) => (
@@ -217,7 +234,7 @@ export function ProductDetails({
           {Number(Math.max(0, remaining(p, opt)).toFixed(2))}{" "}
           {p.fabric ? "m left on roll" : "available in this size"}
         </small>
-        {p.fabric && p.customCut && (
+        {f.customCut !== false && p.fabric && p.customCut && (
           <div className="customCutBox">
             <label>
               <span>
@@ -275,12 +292,16 @@ export function ProductDetails({
             {p.fitNote}
           </p>
         )}
-        {p.fabric ? (
-          <CutCalculator p={p} setOption={setOption} remaining={remaining} />
-        ) : (
-          <SizeFinder p={p} setOption={setOption} available={available} />
+        {p.fabric
+          ? f.cutCalculator !== false && (
+              <CutCalculator p={p} setOption={setOption} remaining={remaining} />
+            )
+          : f.sizeFinder !== false && (
+              <SizeFinder p={p} setOption={setOption} available={available} />
+            )}
+        {f.dispatchEstimate !== false && (
+          <DispatchEstimator config={config} pickup={false} />
         )}
-        <DispatchEstimator config={config} pickup={false} />
         <label className="checkpin">
           Delivery PIN
           <input
@@ -346,7 +367,7 @@ export function ProductDetails({
         >
           {config.whatsapp ? "Ask on WhatsApp" : "Share on WhatsApp"}
         </a>
-        {config.whatsapp && (
+        {f.daylightVideo !== false && config.whatsapp && (
           <a
             className="videoReq"
             target="_blank"

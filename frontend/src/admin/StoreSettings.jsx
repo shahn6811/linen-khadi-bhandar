@@ -107,6 +107,60 @@ export function StoreSettings({ item, run, busy, dirty }) {
           </small>
         )}
       </fieldset>
+      <fieldset>
+        <legend>{hi ? "स्मार्ट दुकान सुविधाएँ" : "Smart shop features"}</legend>
+        {(() => {
+          const smartFlags = {
+            cutCalculator: ["Fabric cut calculator", "कपड़ा लंबाई कैलकुलेटर"],
+            sizeFinder: ["Size finder quiz", "साइज़ फ़ाइंडर"],
+            textureLoupe: ["2.5× fabric weave magnifier", "2.5× बुनावट ज़ूम"],
+            daylightVideo: ["WhatsApp daylight video link", "WhatsApp वीडियो लिंक"],
+            voiceSearch: ["Voice search (mic)", "बोलकर खोजें (माइक)"],
+            colourSwatches: ["Colour swatches & filters", "रंग स्वैच और फ़िल्टर"],
+            occasionFilters: ["Occasion filter pills", "अवसर फ़िल्टर"],
+            pairWith: ["Pair it with / Add both", "साथ में जोड़ें सुझाव"],
+            swatchPromo: ["Swatch / sample pack prompt", "स्वैच पैक सुझाव"],
+            customCut: ["Custom cut length (0.25 m)", "कस्टम लंबाई (0.25 m)"],
+            freeShippingBar: ["Free-shipping progress bar", "मुफ़्त डिलीवरी बार"],
+            dispatchEstimate: ["IST dispatch / pickup estimator", "डिस्पैच / पिकअप समय अनुमान"],
+            giftMode: ["Gift order & hidden-price slip", "उपहार ऑर्डर (कीमत छिपाएँ)"],
+            buyAgain: ["Buy again & tailoring note", "फिर खरीदें व सिलाई नोट"],
+          };
+          const setAll = (val) =>
+            change({
+              features: {
+                ...form.features,
+                ...Object.fromEntries(Object.keys(smartFlags).map((k) => [k, val])),
+              },
+            });
+          return (
+            <>
+              <div className="pair">
+                <button type="button" className="outline" onClick={() => setAll(true)}>
+                  {hi ? "सभी चालू करें" : "Turn all on"}
+                </button>
+                <button type="button" className="outline" onClick={() => setAll(false)}>
+                  {hi ? "सभी बंद करें" : "Turn all off"}
+                </button>
+              </div>
+              {Object.entries(smartFlags).map(([k, l]) => (
+                <label className="toggle" key={k}>
+                  <input
+                    type="checkbox"
+                    checked={form.features?.[k] !== false}
+                    onChange={(e) =>
+                      change({
+                        features: { ...form.features, [k]: e.target.checked },
+                      })
+                    }
+                  />
+                  {l[hi ? 1 : 0]}
+                </label>
+              ))}
+            </>
+          );
+        })()}
+      </fieldset>
       {field("contact", "Customer care contact", 180, 0, item.mode === "live")}
       {field("announcement", "Announcement", 100)}
       <small>{(form.announcement || "").length}/100 · Empty hides the bar on live store.</small>
